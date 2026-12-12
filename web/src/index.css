@@ -82,7 +82,7 @@ select {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding-right: 10px;
   font-family: var(--font-mono);
   font-weight: 600;

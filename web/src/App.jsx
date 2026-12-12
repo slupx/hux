@@ -221,7 +221,7 @@ export default function App() {
         <header className="topbar">
           <span className="brand">
             <img src="/favicon.svg" alt="" className="brand-icon" />
-            hux studio
+            hux
           </span>
           <span className="topbar-divider" />
           <nav className="nav" aria-label="Primary">
