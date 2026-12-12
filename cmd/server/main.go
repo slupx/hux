@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,12 +11,18 @@ import (
 	"github.com/slupx/hux/internal/config"
 	"github.com/slupx/hux/internal/delivery"
 	"github.com/slupx/hux/internal/ingest"
+	"github.com/slupx/hux/internal/metrics"
 	"github.com/slupx/hux/internal/routing"
 	"github.com/slupx/hux/internal/server"
 	"github.com/slupx/hux/internal/storage"
 )
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelInfo,
+	}))
+	slog.SetDefault(logger)
+
 	_ = godotenv.Load()
 
 	cfg := config.Load()
@@ -27,6 +33,8 @@ func main() {
 	pool := storage.InitPostgres(cfg.DatabaseURL)
 	defer pool.Close()
 
+	appMetrics := metrics.New()
+
 	deliveryRepo := delivery.NewRepository(pool)
 	deliveryListener := delivery.NewPostgresListener(pool, delivery.NotifyChannel)
 	deliveryListener.Start(ctx)
@@ -35,6 +43,7 @@ func main() {
 	workerPool := delivery.NewWorkerPool(deliveryRepo, delivery.Options{
 		NumWorkers: cfg.DeliveryWorkers,
 		Notifier:   deliveryListener,
+		Metrics:    appMetrics,
 	})
 	workerPool.Start(ctx)
 	defer workerPool.Wait()
@@ -45,13 +54,13 @@ func main() {
 	routingHandler := routing.NewHandler(routingRepo)
 
 	ingestRepo := ingest.NewRepository(pool)
-	ingestHandler := ingest.NewHandler(ingestRepo)
+	ingestHandler := ingest.NewHandler(ingestRepo).WithMetrics(appMetrics)
 
 	svr := server.New(cfg.Port)
-	svr.MountRoutes(routingHandler, ingestHandler, deliveryHandler)
+	svr.MountRoutes(routingHandler, ingestHandler, deliveryHandler, appMetrics.Handler())
 
 	if err := svr.Start(ctx); err != nil {
-		log.Println(err)
+		slog.Error("server exited with error", "err", err)
 		stop()
 	}
 }

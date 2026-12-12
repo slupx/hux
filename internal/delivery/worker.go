@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -51,6 +51,12 @@ type Notifier interface {
 	Notifications() <-chan struct{}
 }
 
+// Metrics defines the instrumentation contract for webhook deliveries (DIP).
+type Metrics interface {
+	IncDelivery(status string)
+	ObserveDeliveryDuration(seconds float64)
+}
+
 // Compile-time checks that concrete implementations satisfy their interfaces.
 var (
 	_ Store    = (*Repository)(nil)
@@ -65,11 +71,13 @@ type Options struct {
 	HTTPTimeout    time.Duration
 	HTTPClient     *http.Client
 	Notifier       Notifier
+	Metrics        Metrics
 }
 
 type WorkerPool struct {
 	store          Store
 	notifier       Notifier
+	metrics        Metrics
 	client         *http.Client
 	numWorkers     int
 	maxAttempts    int
@@ -111,6 +119,7 @@ func NewWorkerPool(store Store, opts Options) *WorkerPool {
 	return &WorkerPool{
 		store:          store,
 		notifier:       opts.Notifier,
+		metrics:        opts.Metrics,
 		client:         client,
 		numWorkers:     numWorkers,
 		maxAttempts:    maxAttempts,
@@ -141,18 +150,17 @@ func (p *WorkerPool) Start(ctx context.Context) {
 		p.pollLoop(ctx, jobs)
 	}()
 
-	log.Printf(
-		"Delivery worker pool started (%d workers, max attempts: %d, repoll: %v)",
-		p.numWorkers,
-		p.maxAttempts,
-		p.pollInterval,
+	slog.Info("delivery worker pool started",
+		"workers", p.numWorkers,
+		"max_attempts", p.maxAttempts,
+		"repoll_interval", p.pollInterval.String(),
 	)
 }
 
 // Wait blocks until the poller and all workers have exited cleanly.
 func (p *WorkerPool) Wait() {
 	p.wg.Wait()
-	log.Println("Delivery worker pool stopped.")
+	slog.Info("delivery worker pool stopped")
 }
 
 func (p *WorkerPool) pollLoop(ctx context.Context, jobs chan<- ClaimedDelivery) {
@@ -171,7 +179,7 @@ func (p *WorkerPool) pollLoop(ctx context.Context, jobs chan<- ClaimedDelivery) 
 			if ctx.Err() != nil {
 				return
 			}
-			log.Printf("delivery claim batch error: %v", err)
+			slog.Error("delivery claim batch error", "err", err)
 			if !waitForTrigger(ctx, notifyCh, p.pollInterval) {
 				return
 			}
@@ -208,7 +216,7 @@ func (p *WorkerPool) processDelivery(ctx context.Context, job ClaimedDelivery) {
 			}, true)
 			return
 		}
-		log.Printf("delivery %s load data error: %v", job.ID, err)
+		slog.Error("delivery load data error", "delivery_id", job.ID.String(), "err", err)
 		errMsg := "failed to load delivery data"
 		p.persistFailure(ctx, job, AttemptRecord{
 			DeliveryID:   job.ID,
@@ -223,7 +231,19 @@ func (p *WorkerPool) processDelivery(ctx context.Context, job ClaimedDelivery) {
 		persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := p.store.RecordSuccess(persistCtx, attempt); err != nil {
-			log.Printf("delivery %s record success error: %v", job.ID, err)
+			slog.Error("delivery record success error", "delivery_id", job.ID.String(), "err", err)
+		} else {
+			if p.metrics != nil {
+				p.metrics.IncDelivery(StatusDelivered)
+			}
+			slog.Info("delivery succeeded",
+				"delivery_id", job.ID.String(),
+				"event_id", job.EventID.String(),
+				"target_id", job.TargetID.String(),
+				"status_code", *attempt.StatusCode,
+				"duration_ms", attempt.DurationMS,
+				"attempt", job.AttemptCount+1,
+			)
 		}
 		return
 	}
@@ -258,7 +278,11 @@ func (p *WorkerPool) executeHTTP(ctx context.Context, deliveryID uuid.UUID, data
 
 	start := time.Now()
 	resp, err := p.client.Do(req)
-	durationMS := int(time.Since(start).Milliseconds())
+	elapsed := time.Since(start)
+	durationMS := int(elapsed.Milliseconds())
+	if p.metrics != nil {
+		p.metrics.ObserveDeliveryDuration(elapsed.Seconds())
+	}
 
 	if err != nil {
 		errMsg := err.Error()
@@ -312,8 +336,25 @@ func (p *WorkerPool) persistFailure(ctx context.Context, job ClaimedDelivery, at
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if err := p.store.RecordFailure(persistCtx, attempt, update); err != nil {
-		log.Printf("delivery %s record failure error: %v", job.ID, err)
+		slog.Error("delivery record failure error", "delivery_id", job.ID.String(), "err", err)
+		return
 	}
+
+	metricStatus := "retrying"
+	if update.Status == StatusDLQ {
+		metricStatus = StatusDLQ
+	}
+	if p.metrics != nil {
+		p.metrics.IncDelivery(metricStatus)
+	}
+	slog.Warn("delivery failed",
+		"delivery_id", job.ID.String(),
+		"event_id", job.EventID.String(),
+		"target_id", job.TargetID.String(),
+		"next_status", update.Status,
+		"attempt", newAttemptCount,
+		"duration_ms", attempt.DurationMS,
+	)
 }
 
 func (p *WorkerPool) nextBackoff(attempt int) time.Duration {

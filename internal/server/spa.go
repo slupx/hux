@@ -18,8 +18,8 @@ func spaHandler(dist fs.FS) http.Handler {
 			return
 		}
 
-		// Never mask missing API or webhook ingestion endpoints with index.html.
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/in/") {
+		// Never mask missing API, webhook ingestion, or metrics endpoints with index.html.
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/in/") || r.URL.Path == "/metrics" {
 			http.NotFound(w, r)
 			return
 		}

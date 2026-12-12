@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -22,7 +22,7 @@ func New(port string) *Server {
 		router: chi.NewRouter(),
 	}
 
-	s.router.Use(middleware.Logger)
+	s.router.Use(slogRequestLogger)
 
 	httpServer := &http.Server{
 		Addr:         fmt.Sprintf(":%s", port),
@@ -37,13 +37,33 @@ func New(port string) *Server {
 	return s
 }
 
+func slogRequestLogger(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		next.ServeHTTP(ww, r)
+
+		status := ww.Status()
+		if status == 0 {
+			status = http.StatusOK
+		}
+		slog.Info("http request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", status,
+			"bytes", ww.BytesWritten(),
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+	})
+}
+
 func (s *Server) Start(ctx context.Context) error {
 	serverErrs := make(chan error, 1)
 
 	go func() {
-		log.Printf("Server is running on http://localhost%s", s.httpServer.Addr)
+		slog.Info("server starting", "addr", s.httpServer.Addr)
 		if err := s.httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			serverErrs <- fmt.Errorf("Server run error: %w", err)
+			serverErrs <- fmt.Errorf("server run error: %w", err)
 		}
 	}()
 
@@ -51,16 +71,16 @@ func (s *Server) Start(ctx context.Context) error {
 	case err := <-serverErrs:
 		return err
 	case <-ctx.Done():
-		log.Println("Shutting down gracefully...")
+		slog.Info("shutting down gracefully")
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	if err := s.httpServer.Shutdown(shutdownCtx); err != nil {
-		return fmt.Errorf("Could not stop gracefully: %w", err)
+		return fmt.Errorf("could not stop gracefully: %w", err)
 	}
 
-	log.Println("Server stopped.")
+	slog.Info("server stopped")
 	return nil
 }

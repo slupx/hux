@@ -1,7 +1,7 @@
 package server
 
 import (
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -43,10 +43,20 @@ type DeliveryHandler interface {
 	RetryAllDLQ(w http.ResponseWriter, r *http.Request)
 }
 
-func (s *Server) MountRoutes(routingHandler RoutingHandler, ingestHandler IngestHandler, deliveryHandler DeliveryHandler) {
+func (s *Server) MountRoutes(
+	routingHandler RoutingHandler,
+	ingestHandler IngestHandler,
+	deliveryHandler DeliveryHandler,
+	metricsHandler http.Handler,
+) {
 	s.router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("hux server is here)"))
 	})
+
+	if metricsHandler != nil {
+		// TODO(security): Restrict /metrics to internal/scraper network or require auth in production.
+		s.router.Handle("/metrics", metricsHandler)
+	}
 
 	if ingestHandler != nil {
 		// TODO(security): Add per-slug rate limiting middleware to this group.
@@ -100,7 +110,7 @@ func (s *Server) MountRoutes(routingHandler RoutingHandler, ingestHandler Ingest
 
 	dist, err := web.DistFS()
 	if err != nil {
-		log.Printf("failed to load embedded web UI: %v", err)
+		slog.Error("failed to load embedded web UI", "err", err)
 		return
 	}
 	s.router.Handle("/*", spaHandler(dist))

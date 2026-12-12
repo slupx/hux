@@ -3,7 +3,7 @@ package delivery
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -56,7 +56,7 @@ func (l *PostgresListener) Start(ctx context.Context) {
 // Wait blocks until the listener goroutine has released its connection and exited.
 func (l *PostgresListener) Wait() {
 	l.wg.Wait()
-	log.Println("Delivery Postgres listener stopped.")
+	slog.Info("delivery postgres listener stopped")
 }
 
 func (l *PostgresListener) run(ctx context.Context) {
@@ -66,7 +66,11 @@ func (l *PostgresListener) run(ctx context.Context) {
 		}
 
 		if err := l.listenOnce(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("delivery listener error (reconnecting in %v): %v", l.reconnectWait, err)
+			slog.Warn("delivery listener error, reconnecting",
+				"channel", l.channel,
+				"reconnect_wait", l.reconnectWait.String(),
+				"err", err,
+			)
 			if !sleepWithContext(ctx, l.reconnectWait) {
 				return
 			}
@@ -92,7 +96,7 @@ func (l *PostgresListener) listenOnce(ctx context.Context) error {
 		return fmt.Errorf("execute %s: %w", listenSQL, err)
 	}
 
-	log.Printf("Delivery Postgres listener subscribed to channel %q", l.channel)
+	slog.Info("delivery postgres listener subscribed", "channel", l.channel)
 
 	// Trigger an initial wake-up after (re)subscribing so any deliveries committed
 	// before LISTEN became active or during a reconnect are picked up immediately.

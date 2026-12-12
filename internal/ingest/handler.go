@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -23,12 +23,23 @@ type Store interface {
 	Ingest(ctx context.Context, slug string, input EventInput) (*IngestResult, error)
 }
 
+// Metrics defines the instrumentation contract for webhook ingestion (DIP).
+type Metrics interface {
+	IncEventsIngested()
+}
+
 type Handler struct {
-	store Store
+	store   Store
+	metrics Metrics
 }
 
 func NewHandler(store Store) *Handler {
 	return &Handler{store: store}
+}
+
+func (h *Handler) WithMetrics(m Metrics) *Handler {
+	h.metrics = m
+	return h
 }
 
 type errorResponse struct {
@@ -79,10 +90,20 @@ func (h *Handler) HandleIngest(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "pipe not found")
 			return
 		}
-		log.Printf("ingest handler internal error: %v", err)
+		slog.Error("ingest handler internal error", "slug", slug, "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
+
+	if h.metrics != nil {
+		h.metrics.IncEventsIngested()
+	}
+	slog.Info("event ingested",
+		"event_id", result.EventID.String(),
+		"pipe_id", result.PipeID.String(),
+		"method", input.Method,
+		"deliveries_queued", result.DeliveriesQueued,
+	)
 
 	writeJSON(w, http.StatusAccepted, result)
 }
@@ -105,7 +126,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		log.Printf("failed to encode JSON response: %v", err)
+		slog.Error("failed to encode json response", "err", err)
 	}
 }
 

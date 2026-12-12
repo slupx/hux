@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -473,7 +473,7 @@ func handleStoreError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidReference):
 		writeError(w, http.StatusBadRequest, "referenced resource does not exist")
 	default:
-		log.Printf("routing handler internal error: %v", err)
+		slog.Error("routing handler internal error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 	}
 }
@@ -483,7 +483,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		log.Printf("failed to encode JSON response: %v", err)
+		slog.Error("failed to encode json response", "err", err)
 	}
 }
 

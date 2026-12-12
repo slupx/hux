@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,7 +58,7 @@ func (h *Handler) ListDeliveries(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.store.ListDeliveries(r.Context(), filter)
 	if err != nil {
-		log.Printf("list deliveries error: %v", err)
+		slog.Error("list deliveries error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -79,7 +79,7 @@ func (h *Handler) GetDelivery(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "delivery not found")
 			return
 		}
-		log.Printf("get delivery %s error: %v", id, err)
+		slog.Error("get delivery error", "delivery_id", id.String(), "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -99,7 +99,7 @@ func (h *Handler) RetryDelivery(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "delivery not found")
 			return
 		}
-		log.Printf("retry delivery %s error: %v", id, err)
+		slog.Error("retry delivery error", "delivery_id", id.String(), "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -147,7 +147,7 @@ func (h *Handler) RetryAllDLQ(w http.ResponseWriter, r *http.Request) {
 
 	requeued, err := h.store.RetryAllDLQ(r.Context(), filter)
 	if err != nil {
-		log.Printf("retry dlq error: %v", err)
+		slog.Error("retry dlq error", "err", err)
 		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
@@ -216,7 +216,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(payload); err != nil {
-		log.Printf("failed to encode JSON response: %v", err)
+		slog.Error("failed to encode json response", "err", err)
 	}
 }
 

@@ -4,7 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"log"
+	"log/slog"
+	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -15,29 +16,32 @@ import (
 var embedMigrations embed.FS
 
 func InitPostgres(URL string) *pgxpool.Pool {
-	var pool *pgxpool.Pool
 	ctx := context.Background()
 
-	var err error
-	pool, err = pgxpool.New(ctx, URL)
+	pool, err := pgxpool.New(ctx, URL)
 	if err != nil {
-		log.Fatalf("Unable to connect to database: %v\n", err)
+		slog.Error("unable to connect to database", "err", err)
+		os.Exit(1)
 	}
 
 	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("Unable to ping database: %v\n", err)
+		slog.Error("unable to ping database", "err", err)
+		os.Exit(1)
 	}
 
 	goose.SetBaseFS(embedMigrations)
 	goose.SetDialect("postgres")
 	db, err := sql.Open("pgx", URL)
 	if err != nil {
-		log.Fatalf("Failed to open standard db for migration: %v\n", err)
+		slog.Error("failed to open standard db for migration", "err", err)
+		os.Exit(1)
 	}
 	if err := goose.Up(db, "migrations"); err != nil {
-		log.Fatalf("Failed to run migration: %v\n", err)
+		slog.Error("failed to run migration", "err", err)
+		os.Exit(1)
 	}
 	db.Close()
 
+	slog.Info("postgres connected and migrations applied")
 	return pool
 }
