@@ -1,1 +1,107 @@
 package server
+
+import (
+	"log"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/slupx/hux/web"
+)
+
+// RoutingHandler handles CRUD endpoints for targets, pipes, and connections (DIP).
+type RoutingHandler interface {
+	CreateTarget(w http.ResponseWriter, r *http.Request)
+	ListTargets(w http.ResponseWriter, r *http.Request)
+	GetTarget(w http.ResponseWriter, r *http.Request)
+	UpdateTarget(w http.ResponseWriter, r *http.Request)
+	DeleteTarget(w http.ResponseWriter, r *http.Request)
+
+	CreatePipe(w http.ResponseWriter, r *http.Request)
+	ListPipes(w http.ResponseWriter, r *http.Request)
+	GetPipe(w http.ResponseWriter, r *http.Request)
+	UpdatePipe(w http.ResponseWriter, r *http.Request)
+	DeletePipe(w http.ResponseWriter, r *http.Request)
+	ListPipeConnections(w http.ResponseWriter, r *http.Request)
+
+	CreateConnection(w http.ResponseWriter, r *http.Request)
+	ListConnections(w http.ResponseWriter, r *http.Request)
+	GetConnection(w http.ResponseWriter, r *http.Request)
+	UpdateConnection(w http.ResponseWriter, r *http.Request)
+	DeleteConnection(w http.ResponseWriter, r *http.Request)
+}
+
+// IngestHandler handles incoming webhook ingestion requests (DIP).
+type IngestHandler interface {
+	HandleIngest(w http.ResponseWriter, r *http.Request)
+}
+
+// DeliveryHandler handles listing, inspecting, and retrying deliveries (DIP).
+type DeliveryHandler interface {
+	ListDeliveries(w http.ResponseWriter, r *http.Request)
+	GetDelivery(w http.ResponseWriter, r *http.Request)
+	RetryDelivery(w http.ResponseWriter, r *http.Request)
+	RetryAllDLQ(w http.ResponseWriter, r *http.Request)
+}
+
+func (s *Server) MountRoutes(routingHandler RoutingHandler, ingestHandler IngestHandler, deliveryHandler DeliveryHandler) {
+	s.router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("hux server is here)"))
+	})
+
+	if ingestHandler != nil {
+		// TODO(security): Add per-slug rate limiting middleware to this group.
+		s.router.Group(func(r chi.Router) {
+			r.Post("/in/{slug}", ingestHandler.HandleIngest)
+			r.Get("/in/{slug}", ingestHandler.HandleIngest)
+			r.Put("/in/{slug}", ingestHandler.HandleIngest)
+			r.Patch("/in/{slug}", ingestHandler.HandleIngest)
+		})
+	}
+
+	if routingHandler != nil {
+		// TODO(security): Add authentication and rate limiting middleware to management API routes.
+		s.router.Route("/api/v1", func(r chi.Router) {
+			r.Route("/targets", func(r chi.Router) {
+				r.Post("/", routingHandler.CreateTarget)
+				r.Get("/", routingHandler.ListTargets)
+				r.Get("/{id}", routingHandler.GetTarget)
+				r.Put("/{id}", routingHandler.UpdateTarget)
+				r.Delete("/{id}", routingHandler.DeleteTarget)
+			})
+
+			r.Route("/pipes", func(r chi.Router) {
+				r.Post("/", routingHandler.CreatePipe)
+				r.Get("/", routingHandler.ListPipes)
+				r.Get("/{id}", routingHandler.GetPipe)
+				r.Put("/{id}", routingHandler.UpdatePipe)
+				r.Delete("/{id}", routingHandler.DeletePipe)
+				r.Get("/{id}/connections", routingHandler.ListPipeConnections)
+			})
+
+			r.Route("/connections", func(r chi.Router) {
+				r.Post("/", routingHandler.CreateConnection)
+				r.Get("/", routingHandler.ListConnections)
+				r.Get("/{id}", routingHandler.GetConnection)
+				r.Put("/{id}", routingHandler.UpdateConnection)
+				r.Delete("/{id}", routingHandler.DeleteConnection)
+			})
+		})
+	}
+
+	if deliveryHandler != nil {
+		// TODO(security): Add authentication and rate limiting middleware to management API routes.
+		s.router.Route("/api/v1/deliveries", func(r chi.Router) {
+			r.Get("/", deliveryHandler.ListDeliveries)
+			r.Post("/retry-dlq", deliveryHandler.RetryAllDLQ)
+			r.Get("/{id}", deliveryHandler.GetDelivery)
+			r.Post("/{id}/retry", deliveryHandler.RetryDelivery)
+		})
+	}
+
+	dist, err := web.DistFS()
+	if err != nil {
+		log.Printf("failed to load embedded web UI: %v", err)
+		return
+	}
+	s.router.Handle("/*", spaHandler(dist))
+}
