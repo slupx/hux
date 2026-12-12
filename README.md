@@ -1,8 +1,9 @@
-<p align="center">
-  <img src=".github/assets/banner.png" alt="hux banner" width="100%" />
+# hux
+
+<p>
+  <img style="width: 400px; max-width: 100%; height: auto" src=".github/assets/banner.png" alt="hux banner" width="100%" />
 </p>
 
-# hux
 
 Self-hosted webhook broker shipped as a single Go binary with an embedded React UI and PostgreSQL-backed reliable delivery. Ingest webhooks on unique pipe URLs, fan out to multiple targets, and inspect or replay deliveries without running Redis, RabbitMQ, or Kafka.
 
