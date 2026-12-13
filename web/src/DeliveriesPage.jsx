@@ -33,6 +33,11 @@ function formatExactTime(iso) {
   })
 }
 
+function formatShortId(id) {
+  if (!id || id.length <= 10) return id || ''
+  return `${id.slice(0, 4)}…${id.slice(-4)}`
+}
+
 function formatBody(raw) {
   if (!raw) return ''
   try {
@@ -417,7 +422,7 @@ export default function DeliveriesPage({
                   <tbody>
                     {items.map((item) => {
                       const isSelected = selectedId === item.id
-                      const shortId = item.id.slice(0, 8)
+                      const shortId = formatShortId(item.id)
                       return (
                         <tr
                           key={item.id}
@@ -486,7 +491,7 @@ export default function DeliveriesPage({
                   onClick={(e) => handleCopyId(e, selectedId)}
                   title={`Copy ${selectedId}`}
                 >
-                  {copiedId === selectedId ? 'copied' : selectedId.slice(0, 8)}
+                  {copiedId === selectedId ? 'copied' : formatShortId(selectedId)}
                 </button>
               </div>
 
