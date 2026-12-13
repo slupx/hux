@@ -264,7 +264,8 @@ export default function DeliveriesPage({
 
   return (
     <div className="deliveries-shell">
-      <div className="deliveries-filter-bar">
+      <div className="deliveries-filter-sticky">
+        <div className="deliveries-filter-bar">
         <div className="filter-controls">
           <div className="search-field">
             <Search size={14} strokeWidth={2} className="search-icon" />
@@ -370,6 +371,7 @@ export default function DeliveriesPage({
               Retry all DLQ
             </button>
           )}
+        </div>
         </div>
       </div>
 
