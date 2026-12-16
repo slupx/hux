@@ -30,12 +30,12 @@ func newMockStore() *mockStore {
 	}
 }
 
-func (m *mockStore) CreateTarget(_ context.Context, name, targetURL string) (*Target, error) {
+func (m *mockStore) CreateTarget(_ context.Context, name, targetURL, secret string) (*Target, error) {
 	if m.forceErr != nil {
 		return nil, m.forceErr
 	}
 	now := time.Now().UTC()
-	t := Target{ID: uuid.New(), Name: name, URL: targetURL, CreatedAt: now, UpdatedAt: now}
+	t := Target{ID: uuid.New(), Name: name, URL: targetURL, Secret: secret, CreatedAt: now, UpdatedAt: now}
 	m.targets[t.ID] = t
 	return &t, nil
 }
@@ -62,7 +62,7 @@ func (m *mockStore) ListTargets(_ context.Context) ([]Target, error) {
 	return res, nil
 }
 
-func (m *mockStore) UpdateTarget(_ context.Context, id uuid.UUID, name, targetURL string) (*Target, error) {
+func (m *mockStore) UpdateTarget(_ context.Context, id uuid.UUID, name, targetURL, secret string) (*Target, error) {
 	if m.forceErr != nil {
 		return nil, m.forceErr
 	}
@@ -72,6 +72,7 @@ func (m *mockStore) UpdateTarget(_ context.Context, id uuid.UUID, name, targetUR
 	}
 	t.Name = name
 	t.URL = targetURL
+	t.Secret = secret
 	t.UpdatedAt = time.Now().UTC()
 	m.targets[id] = t
 	return &t, nil
@@ -278,8 +279,8 @@ func TestTargetCRUD(t *testing.T) {
 	store := newMockStore()
 	r := newTestRouter(store)
 
-	// Create
-	rec := doRequest(r, http.MethodPost, "/targets", `{"name":"Billing","url":"https://example.com/hook"}`)
+	// Create with optional secret
+	rec := doRequest(r, http.MethodPost, "/targets", `{"name":"Billing","url":"https://example.com/hook","secret":"whsec_test123"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -291,7 +292,7 @@ func TestTargetCRUD(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&created); err != nil {
 		t.Fatalf("decode target: %v", err)
 	}
-	if created.Name != "Billing" || created.URL != "https://example.com/hook" {
+	if created.Name != "Billing" || created.URL != "https://example.com/hook" || created.Secret != "whsec_test123" {
 		t.Fatalf("unexpected target: %+v", created)
 	}
 
@@ -406,8 +407,8 @@ func TestConnectionCRUD(t *testing.T) {
 	r := newTestRouter(store)
 
 	pipe, _ := store.CreatePipe(context.Background(), "GitHub", "github")
-	target1, _ := store.CreateTarget(context.Background(), "Worker 1", "https://example.com/1")
-	target2, _ := store.CreateTarget(context.Background(), "Worker 2", "https://example.com/2")
+	target1, _ := store.CreateTarget(context.Background(), "Worker 1", "https://example.com/1", "")
+	target2, _ := store.CreateTarget(context.Background(), "Worker 2", "https://example.com/2", "")
 
 	// Create
 	body, _ := json.Marshal(connectionRequest{PipeID: pipe.ID, TargetID: target1.ID})

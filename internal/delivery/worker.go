@@ -3,11 +3,15 @@ package delivery
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,12 +21,17 @@ import (
 
 const (
 	defaultNumWorkers     = 50
-	defaultMaxAttempts    = 3
-	defaultBaseRetryDelay = 5 * time.Second
-	defaultMaxRetryDelay  = 1 * time.Hour
+	defaultMaxAttempts    = 6
+	defaultBaseRetryDelay = 6 * time.Second
+	defaultMaxRetryDelay  = 5 * time.Minute
 	defaultPollInterval   = 5 * time.Second
 	defaultHTTPTimeout    = 10 * time.Second
 	maxResponseBodyBytes  = 64 << 10 // 64 KiB
+)
+
+const (
+	SignatureHeader = "X-Hux-Signature"
+	TimestampHeader = "X-Hux-Timestamp"
 )
 
 var hopByHopHeaders = map[string]struct{}{
@@ -36,6 +45,18 @@ var hopByHopHeaders = map[string]struct{}{
 	"upgrade":             {},
 	"host":                {},
 	"content-length":      {},
+	"x-hux-signature":     {},
+	"x-hux-timestamp":     {},
+}
+
+// SignPayload computes a timestamped HMAC-SHA256 signature header value ("t=<unix>,v1=<hex>")
+// over "<timestamp>.<raw_body>" so targets can verify authenticity and prevent replay attacks.
+func SignPayload(secret string, timestamp int64, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strconv.FormatInt(timestamp, 10)))
+	mac.Write([]byte("."))
+	mac.Write(body)
+	return fmt.Sprintf("t=%d,v1=%s", timestamp, hex.EncodeToString(mac.Sum(nil)))
 }
 
 // Store defines the persistence contract required by WorkerPool (Dependency Inversion Principle).
@@ -274,6 +295,12 @@ func (p *WorkerPool) executeHTTP(ctx context.Context, deliveryID uuid.UUID, data
 		for _, v := range values {
 			req.Header.Add(key, v)
 		}
+	}
+
+	if data.TargetSecret != "" {
+		ts := time.Now().UTC().Unix()
+		req.Header.Set(TimestampHeader, strconv.FormatInt(ts, 10))
+		req.Header.Set(SignatureHeader, SignPayload(data.TargetSecret, ts, data.RawBody))
 	}
 
 	start := time.Now()

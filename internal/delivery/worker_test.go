@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -258,5 +259,101 @@ func TestWorkerPoolRetriesWithBackoffAndMovesToDLQ(t *testing.T) {
 
 	if store.failures[2].update.Status != StatusDLQ {
 		t.Fatalf("attempt 3: expected dlq, got %q", store.failures[2].update.Status)
+	}
+}
+
+func TestWorkerPoolSignsPayloadWithHMAC(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		gotSig      string
+		gotTS       string
+		gotBody     []byte
+		callCounter int
+	)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b, _ := io.ReadAll(r.Body)
+			mu.Lock()
+			callCounter++
+			gotSig = r.Header.Get(SignatureHeader)
+			gotTS = r.Header.Get(TimestampHeader)
+			gotBody = b
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewBufferString("ok")),
+				Header:     make(http.Header),
+			}, nil
+		}),
+	}
+
+	store := newMockStore()
+	payload := []byte(`{"event":"invoice.paid"}`)
+	secret := "whsec_supersecret"
+
+	// 1. Target with secret -> signed with timestamped HMAC-SHA256
+	signedEventID := uuid.New()
+	store.dataByID[signedEventID] = &DeliveryData{
+		Method:       http.MethodPost,
+		Headers:      http.Header{"Content-Type": {"application/json"}, SignatureHeader: {"spoofed"}},
+		RawBody:      payload,
+		TargetURL:    "https://example.com/signed",
+		TargetSecret: secret,
+	}
+	store.Enqueue(ClaimedDelivery{ID: uuid.New(), EventID: signedEventID, TargetID: uuid.New()})
+
+	pool := NewWorkerPool(store, Options{
+		NumWorkers:   1,
+		MaxAttempts:  3,
+		PollInterval: 10 * time.Millisecond,
+		HTTPClient:   client,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	pool.Start(ctx)
+
+	select {
+	case <-store.doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for signed delivery")
+	}
+
+	mu.Lock()
+	ts, err := strconv.ParseInt(gotTS, 10, 64)
+	if err != nil || ts == 0 {
+		t.Fatalf("expected valid unix timestamp header, got %q (err=%v)", gotTS, err)
+	}
+	expectedSig := SignPayload(secret, ts, gotBody)
+	if gotSig != expectedSig {
+		t.Fatalf("expected signature %q, got %q", expectedSig, gotSig)
+	}
+	mu.Unlock()
+
+	// 2. Target without secret -> no signature headers (and spoofed header stripped)
+	unsignedEventID := uuid.New()
+	store.mu.Lock()
+	store.dataByID[unsignedEventID] = &DeliveryData{
+		Method:       http.MethodPost,
+		Headers:      http.Header{"Content-Type": {"application/json"}, SignatureHeader: {"spoofed"}},
+		RawBody:      payload,
+		TargetURL:    "https://example.com/unsigned",
+		TargetSecret: "",
+	}
+	store.mu.Unlock()
+	store.Enqueue(ClaimedDelivery{ID: uuid.New(), EventID: unsignedEventID, TargetID: uuid.New()})
+
+	select {
+	case <-store.doneCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unsigned delivery")
+	}
+
+	cancel()
+	pool.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if gotSig != "" || gotTS != "" {
+		t.Fatalf("expected empty signature/timestamp headers for unsigned target, got sig=%q ts=%q", gotSig, gotTS)
 	}
 }

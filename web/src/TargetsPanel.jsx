@@ -1,5 +1,12 @@
 import { useState } from 'react'
-import { Pencil, Plus, X } from 'lucide-react'
+import { Check, Copy, Lock, Pencil, Plus, Shuffle, X } from 'lucide-react'
+
+function generateSecret() {
+  const bytes = new Uint8Array(24)
+  window.crypto.getRandomValues(bytes)
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `whsec_${hex}`
+}
 
 export default function TargetsPanel({
   targets,
@@ -11,21 +18,26 @@ export default function TargetsPanel({
   const [showCreate, setShowCreate] = useState(false)
   const [newName, setNewName] = useState('')
   const [newURL, setNewURL] = useState('')
+  const [newSecret, setNewSecret] = useState('')
 
   const [editingId, setEditingId] = useState(null)
   const [editName, setEditName] = useState('')
   const [editURL, setEditURL] = useState('')
+  const [editSecret, setEditSecret] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
+  const [copiedSecret, setCopiedSecret] = useState('')
 
   async function submitCreate(e) {
     e.preventDefault()
     const name = newName.trim()
     const url = newURL.trim()
+    const secret = newSecret.trim()
     if (!name || !url) return
-    const ok = await onCreate(name, url)
+    const ok = await onCreate(name, url, secret)
     if (ok) {
       setNewName('')
       setNewURL('')
+      setNewSecret('')
       setShowCreate(false)
     }
   }
@@ -34,6 +46,7 @@ export default function TargetsPanel({
     setEditingId(target.id)
     setEditName(target.name)
     setEditURL(target.url)
+    setEditSecret(target.secret || '')
     setConfirmDeleteId(null)
   }
 
@@ -41,10 +54,22 @@ export default function TargetsPanel({
     e.preventDefault()
     const name = editName.trim()
     const url = editURL.trim()
+    const secret = editSecret.trim()
     if (!name || !url) return
-    const ok = await onUpdate(id, name, url)
+    const ok = await onUpdate(id, name, url, secret)
     if (ok) {
       setEditingId(null)
+    }
+  }
+
+  async function copySecret(key, value) {
+    if (!value) return
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopiedSecret(key)
+      setTimeout(() => setCopiedSecret((cur) => (cur === key ? '' : cur)), 1400)
+    } catch {
+      // Ignore clipboard permission errors
     }
   }
 
@@ -91,6 +116,39 @@ export default function TargetsPanel({
             value={newURL}
             onChange={(e) => setNewURL(e.target.value)}
           />
+          <div className="secret-row">
+            <input
+              className="input input-mono"
+              placeholder="Secret (optional)"
+              value={newSecret}
+              onChange={(e) => setNewSecret(e.target.value)}
+              aria-label="Webhook signing secret"
+            />
+            <button
+              type="button"
+              className="btn-icon secret-btn"
+              onClick={() => setNewSecret(generateSecret())}
+              title="Generate random secret"
+              aria-label="Generate random secret"
+            >
+              <Shuffle size={13} strokeWidth={2} />
+            </button>
+            {newSecret && (
+              <button
+                type="button"
+                className="btn-icon secret-btn"
+                onClick={() => copySecret('new', newSecret)}
+                title="Copy secret"
+                aria-label="Copy secret"
+              >
+                {copiedSecret === 'new' ? (
+                  <Check size={13} strokeWidth={2} />
+                ) : (
+                  <Copy size={13} strokeWidth={2} />
+                )}
+              </button>
+            )}
+          </div>
           <button
             type="submit"
             className="btn btn-sm btn-primary btn-full"
@@ -131,6 +189,39 @@ export default function TargetsPanel({
                     value={editURL}
                     onChange={(e) => setEditURL(e.target.value)}
                   />
+                  <div className="secret-row">
+                    <input
+                      className="input input-mono"
+                      placeholder="Secret (optional)"
+                      value={editSecret}
+                      onChange={(e) => setEditSecret(e.target.value)}
+                      aria-label="Webhook signing secret"
+                    />
+                    <button
+                      type="button"
+                      className="btn-icon secret-btn"
+                      onClick={() => setEditSecret(generateSecret())}
+                      title="Generate random secret"
+                      aria-label="Generate random secret"
+                    >
+                      <Shuffle size={13} strokeWidth={2} />
+                    </button>
+                    {editSecret && (
+                      <button
+                        type="button"
+                        className="btn-icon secret-btn"
+                        onClick={() => copySecret(target.id, editSecret)}
+                        title="Copy secret"
+                        aria-label="Copy secret"
+                      >
+                        {copiedSecret === target.id ? (
+                          <Check size={13} strokeWidth={2} />
+                        ) : (
+                          <Copy size={13} strokeWidth={2} />
+                        )}
+                      </button>
+                    )}
+                  </div>
                   <div className="panel-edit-actions">
                     <button
                       type="submit"
@@ -151,7 +242,17 @@ export default function TargetsPanel({
               ) : (
                 <>
                   <div className="panel-target-top">
-                    <span className="panel-target-name">{target.name}</span>
+                    <span className="panel-target-name">
+                      {target.secret && (
+                        <Lock
+                          size={11}
+                          strokeWidth={2.2}
+                          className="target-lock-icon"
+                          aria-label="HMAC signing enabled"
+                        />
+                      )}
+                      {target.name}
+                    </span>
                     <div className="actions-inline">
                       <button
                         type="button"

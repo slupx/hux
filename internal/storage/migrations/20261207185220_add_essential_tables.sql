@@ -4,6 +4,7 @@ CREATE TABLE targets (
   id uuid PRIMARY KEY DEFAULT uuidv7(),
   name text NOT NULL,
   url text NOT NULL,
+  secret text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );

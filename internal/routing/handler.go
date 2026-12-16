@@ -17,18 +17,19 @@ import (
 )
 
 const (
-	maxBodyBytes  = 1 << 20 // 1 MiB
-	maxNameLength = 255
-	maxURLLength  = 2048
-	slugByteLen   = 16 // 128 bits of entropy -> 22-char URL-safe slug
+	maxBodyBytes    = 1 << 20 // 1 MiB
+	maxNameLength   = 255
+	maxURLLength    = 2048
+	maxSecretLength = 256
+	slugByteLen     = 16 // 128 bits of entropy -> 22-char URL-safe slug
 )
 
 // Store defines the persistence contract required by Handler (Dependency Inversion Principle).
 type Store interface {
-	CreateTarget(ctx context.Context, name, targetURL string) (*Target, error)
+	CreateTarget(ctx context.Context, name, targetURL, secret string) (*Target, error)
 	GetTarget(ctx context.Context, id uuid.UUID) (*Target, error)
 	ListTargets(ctx context.Context) ([]Target, error)
-	UpdateTarget(ctx context.Context, id uuid.UUID, name, targetURL string) (*Target, error)
+	UpdateTarget(ctx context.Context, id uuid.UUID, name, targetURL, secret string) (*Target, error)
 	DeleteTarget(ctx context.Context, id uuid.UUID) error
 
 	CreatePipe(ctx context.Context, name, slug string) (*Pipe, error)
@@ -56,8 +57,9 @@ func NewHandler(store Store) *Handler {
 // Request payloads
 
 type targetRequest struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Secret string `json:"secret"`
 }
 
 type pipeRequest struct {
@@ -82,13 +84,13 @@ func (h *Handler) CreateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, targetURL, err := validateTargetRequest(req)
+	name, targetURL, secret, err := validateTargetRequest(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	target, err := h.store.CreateTarget(r.Context(), name, targetURL)
+	target, err := h.store.CreateTarget(r.Context(), name, targetURL, secret)
 	if err != nil {
 		handleStoreError(w, err)
 		return
@@ -136,13 +138,13 @@ func (h *Handler) UpdateTarget(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	name, targetURL, err := validateTargetRequest(req)
+	name, targetURL, secret, err := validateTargetRequest(req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	target, err := h.store.UpdateTarget(r.Context(), id, name, targetURL)
+	target, err := h.store.UpdateTarget(r.Context(), id, name, targetURL, secret)
 	if err != nil {
 		handleStoreError(w, err)
 		return
@@ -389,31 +391,36 @@ func (h *Handler) DeleteConnection(w http.ResponseWriter, r *http.Request) {
 
 // Validation & HTTP helpers
 
-func validateTargetRequest(req targetRequest) (string, string, error) {
+func validateTargetRequest(req targetRequest) (string, string, string, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		return "", "", errors.New("name is required")
+		return "", "", "", errors.New("name is required")
 	}
 	if len(name) > maxNameLength {
-		return "", "", errors.New("name exceeds maximum length")
+		return "", "", "", errors.New("name exceeds maximum length")
 	}
 
 	rawURL := strings.TrimSpace(req.URL)
 	if rawURL == "" {
-		return "", "", errors.New("url is required")
+		return "", "", "", errors.New("url is required")
 	}
 	if len(rawURL) > maxURLLength {
-		return "", "", errors.New("url exceeds maximum length")
+		return "", "", "", errors.New("url exceeds maximum length")
 	}
 
 	parsed, err := url.ParseRequestURI(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return "", "", errors.New("url must be a valid http or https URL")
+		return "", "", "", errors.New("url must be a valid http or https URL")
 	}
 	// TODO(security): Enforce SSRF protections (block private/loopback/link-local IPs
 	// on resolution) when delivering webhooks in production environments.
 
-	return name, rawURL, nil
+	secret := strings.TrimSpace(req.Secret)
+	if len(secret) > maxSecretLength {
+		return "", "", "", errors.New("secret exceeds maximum length")
+	}
+
+	return name, rawURL, secret, nil
 }
 
 func validatePipeRequest(req pipeRequest) (string, error) {

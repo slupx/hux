@@ -279,6 +279,37 @@ select {
   gap: 6px;
 }
 
+.secret-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.secret-row .input {
+  flex: 1;
+}
+
+.secret-btn {
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.secret-btn:hover:not(:disabled) {
+  border-color: var(--border-hover);
+  color: var(--accent);
+}
+
+.target-lock-icon {
+  display: inline-block;
+  vertical-align: -1px;
+  margin-right: 5px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
 /* Main Pipes Area */
 .pipes-main {
   flex: 1;

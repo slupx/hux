@@ -60,10 +60,10 @@ func (r *Repository) ClaimBatch(ctx context.Context, limit int) ([]ClaimedDelive
 	return claimed, nil
 }
 
-// GetDeliveryData fetches the immutable webhook event and destination URL for a delivery.
+// GetDeliveryData fetches the immutable webhook event and destination URL/secret for a delivery.
 func (r *Repository) GetDeliveryData(ctx context.Context, eventID, targetID uuid.UUID) (*DeliveryData, error) {
 	const query = `
-		SELECT e.method, e.headers, e.raw_body, t.url
+		SELECT e.method, e.headers, e.raw_body, t.url, COALESCE(t.secret, '')
 		FROM events e
 		JOIN targets t ON t.id = $2
 		WHERE e.id = $1
@@ -78,6 +78,7 @@ func (r *Repository) GetDeliveryData(ctx context.Context, eventID, targetID uuid
 		&headersRaw,
 		&data.RawBody,
 		&data.TargetURL,
+		&data.TargetSecret,
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

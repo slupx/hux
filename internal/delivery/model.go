@@ -24,10 +24,11 @@ type ClaimedDelivery struct {
 
 // DeliveryData holds the immutable webhook payload and target URL needed to send a delivery.
 type DeliveryData struct {
-	Method    string
-	Headers   http.Header
-	RawBody   []byte
-	TargetURL string
+	Method       string
+	Headers      http.Header
+	RawBody      []byte
+	TargetURL    string
+	TargetSecret string
 }
 
 // AttemptRecord captures the outcome of a single HTTP delivery attempt.

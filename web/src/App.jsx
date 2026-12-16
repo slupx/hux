@@ -173,11 +173,11 @@ export default function App() {
     }
   }
 
-  async function handleCreateTarget(name, url) {
+  async function handleCreateTarget(name, url, secret) {
     setBusy(true)
     setError('')
     try {
-      const created = await api.createTarget(name, url)
+      const created = await api.createTarget(name, url, secret)
       setTargets((prev) => [created, ...prev])
       return true
     } catch (err) {
@@ -188,11 +188,11 @@ export default function App() {
     }
   }
 
-  async function handleUpdateTarget(id, name, url) {
+  async function handleUpdateTarget(id, name, url, secret) {
     setBusy(true)
     setError('')
     try {
-      const updated = await api.updateTarget(id, name, url)
+      const updated = await api.updateTarget(id, name, url, secret)
       setTargets((prev) => prev.map((t) => (t.id === id ? updated : t)))
       return true
     } catch (err) {

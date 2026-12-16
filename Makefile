@@ -3,7 +3,7 @@ export
 
 PHONY: build-web build server-run infra-up infra-reset, migrate-up, migrate-down
 
-build-web:
+web-build:
 	@cd web && npm ci && npm run build
 
 build:

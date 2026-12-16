@@ -47,19 +47,22 @@ func mapDBError(err error, op string) error {
 }
 
 // Targets
+// TODO(security): Encrypt target signing secrets at rest (e.g. AES-GCM with a
+// KMS-managed key) for multi-tenant production deployments.
 
-func (r *Repository) CreateTarget(ctx context.Context, name, url string) (*Target, error) {
+func (r *Repository) CreateTarget(ctx context.Context, name, url, secret string) (*Target, error) {
 	const query = `
-		INSERT INTO targets (name, url)
-		VALUES ($1, $2)
-		RETURNING id, name, url, created_at, updated_at
+		INSERT INTO targets (name, url, secret)
+		VALUES ($1, $2, NULLIF($3, ''))
+		RETURNING id, name, url, COALESCE(secret, ''), created_at, updated_at
 	`
 
 	target := &Target{}
-	err := r.db.QueryRow(ctx, query, name, url).Scan(
+	err := r.db.QueryRow(ctx, query, name, url, secret).Scan(
 		&target.ID,
 		&target.Name,
 		&target.URL,
+		&target.Secret,
 		&target.CreatedAt,
 		&target.UpdatedAt,
 	)
@@ -72,7 +75,7 @@ func (r *Repository) CreateTarget(ctx context.Context, name, url string) (*Targe
 
 func (r *Repository) GetTarget(ctx context.Context, id uuid.UUID) (*Target, error) {
 	const query = `
-		SELECT id, name, url, created_at, updated_at
+		SELECT id, name, url, COALESCE(secret, ''), created_at, updated_at
 		FROM targets
 		WHERE id = $1
 	`
@@ -82,6 +85,7 @@ func (r *Repository) GetTarget(ctx context.Context, id uuid.UUID) (*Target, erro
 		&target.ID,
 		&target.Name,
 		&target.URL,
+		&target.Secret,
 		&target.CreatedAt,
 		&target.UpdatedAt,
 	)
@@ -94,7 +98,7 @@ func (r *Repository) GetTarget(ctx context.Context, id uuid.UUID) (*Target, erro
 
 func (r *Repository) ListTargets(ctx context.Context) ([]Target, error) {
 	const query = `
-		SELECT id, name, url, created_at, updated_at
+		SELECT id, name, url, COALESCE(secret, ''), created_at, updated_at
 		FROM targets
 		ORDER BY created_at DESC
 	`
@@ -108,7 +112,7 @@ func (r *Repository) ListTargets(ctx context.Context) ([]Target, error) {
 	targets := make([]Target, 0)
 	for rows.Next() {
 		var t Target
-		if err := rows.Scan(&t.ID, &t.Name, &t.URL, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.URL, &t.Secret, &t.CreatedAt, &t.UpdatedAt); err != nil {
 			return nil, mapDBError(err, "scan target")
 		}
 		targets = append(targets, t)
@@ -120,19 +124,20 @@ func (r *Repository) ListTargets(ctx context.Context) ([]Target, error) {
 	return targets, nil
 }
 
-func (r *Repository) UpdateTarget(ctx context.Context, id uuid.UUID, name, url string) (*Target, error) {
+func (r *Repository) UpdateTarget(ctx context.Context, id uuid.UUID, name, url, secret string) (*Target, error) {
 	const query = `
 		UPDATE targets
-		SET name = $2, url = $3, updated_at = now()
+		SET name = $2, url = $3, secret = NULLIF($4, ''), updated_at = now()
 		WHERE id = $1
-		RETURNING id, name, url, created_at, updated_at
+		RETURNING id, name, url, COALESCE(secret, ''), created_at, updated_at
 	`
 
 	target := &Target{}
-	err := r.db.QueryRow(ctx, query, id, name, url).Scan(
+	err := r.db.QueryRow(ctx, query, id, name, url, secret).Scan(
 		&target.ID,
 		&target.Name,
 		&target.URL,
+		&target.Secret,
 		&target.CreatedAt,
 		&target.UpdatedAt,
 	)

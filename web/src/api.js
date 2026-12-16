@@ -75,12 +75,15 @@ export const api = {
     request(`/pipes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
   listTargets: () => request('/targets'),
-  createTarget: (name, url) =>
-    request('/targets', { method: 'POST', body: JSON.stringify({ name, url }) }),
-  updateTarget: (id, name, url) =>
+  createTarget: (name, url, secret = '') =>
+    request('/targets', {
+      method: 'POST',
+      body: JSON.stringify({ name, url, secret }),
+    }),
+  updateTarget: (id, name, url, secret = '') =>
     request(`/targets/${encodeURIComponent(id)}`, {
       method: 'PUT',
-      body: JSON.stringify({ name, url }),
+      body: JSON.stringify({ name, url, secret }),
     }),
   deleteTarget: (id) =>
     request(`/targets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
