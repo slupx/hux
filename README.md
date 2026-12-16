@@ -13,7 +13,8 @@ Self-hosted webhook broker shipped as a single Go binary with an embedded React 
 - **PostgreSQL-native queue:** Uses `FOR UPDATE SKIP LOCKED` with `LISTEN/NOTIFY` and a periodic fallback repoll — zero external broker dependencies, with horizontal scaling and graceful shutdown out of the box.
 - **Fan-out routing:** Ingest once into a Pipe and reliably fan out deliveries to multiple independent Targets.
 - **Retries & Dead Letter Queue:** Exponential backoff on failed deliveries, automatic DLQ promotion after max attempts, and single or filtered bulk replay.
-- **Byte-for-byte payload preservation:** Stores raw webhook bodies (`bytea`) and headers (`jsonb`) unmodified so downstream targets can verify HMAC signatures.
+- **Byte-for-byte payload preservation & HMAC signing:** Stores raw webhook bodies (`bytea`) and headers (`jsonb`) unmodified, and optionally signs outbound deliveries with timestamped `HMAC-SHA256` (`X-Hux-Signature`, `X-Hux-Timestamp`) per target.
+- **CLI live tunnel & replay (`hux`):** Stream live webhooks from any pipe over WebSocket (`hux listen`) or replay stored events (`hux replay`) directly to `localhost`.
 - **Embedded UI & Admin Auth:** Single-binary React dashboard (`//go:embed`) protected by `HttpOnly` session cookies and CSRF tokens to manage routing and inspect delivery history.
 - **Observability:** Structured `log/slog` logging (text in `dev`, JSON in `prod`), Prometheus `/metrics` endpoint, and an optional Prometheus + Grafana stack via Docker Compose profiles.
 
@@ -90,6 +91,30 @@ docker compose pull hux
 docker compose up -d
 ```
 
+## hux CLI
+
+Stream live webhooks from a production or local pipe to `localhost`, or replay any stored event by ID.
+
+### Install
+
+Download a prebuilt archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/slupx/hux/releases), or install with Go:
+
+```bash
+go install github.com/slupx/hux/cmd/hux@latest
+```
+
+### Usage
+
+```bash
+# Stream live webhooks from a pipe to localhost over WebSocket
+hux listen --pipe <pipe_id> --to http://localhost:3000/webhook
+
+# Replay a single stored event to localhost
+hux replay --event <event_id> --to http://localhost:3000/webhook
+```
+
+Both commands authenticate via HTTP Basic Auth and accept `--server` (`HUX_SERVER_URL`, default `http://localhost:8080`), `--user` (`HUX_ADMIN_USER`, default `admin`), and `--password` (`HUX_ADMIN_PASSWORD`).
+
 ## Local Development
 
 ```bash
@@ -146,7 +171,8 @@ All variables from [.env.example](.env.example):
 ## Roadmap
 
 - [x] Admin authentication for management UI and API
-- [ ] CLI tunnel (`cmd/cli`) to stream and replay production webhooks directly to `localhost`
+- [x] Optional outbound HMAC-SHA256 webhook signing with timestamp replay protection
+- [x] CLI tunnel (`cmd/hux`) to stream and replay production webhooks directly to `localhost`
 - [ ] Webhook payload schema drift detection and alerts
 - [ ] Inbound HMAC signature verification per pipe
 - [ ] Per-slug and management API rate limiting

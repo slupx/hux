@@ -10,7 +10,7 @@ build:
 	@go build -o bin/hux-server ./cmd/server
 
 build-cli:
-	@go build -o bin/hux ./cmd/cli
+	@go build -o bin/hux ./cmd/hux
 
 server-run:
 	@go run cmd/server/main.go
