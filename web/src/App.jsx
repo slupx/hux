@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
-import { api } from './api'
+import { LogOut, Plus } from 'lucide-react'
+import { api, setUnauthorizedHandler } from './api'
 import DeliveriesPage from './DeliveriesPage'
+import LoginPage from './LoginPage'
 import PipeDiagram from './PipeDiagram'
 import TargetsPanel from './TargetsPanel'
 
@@ -10,6 +11,7 @@ function pageFromPath() {
 }
 
 export default function App() {
+  const [authStatus, setAuthStatus] = useState('checking') // 'checking' | 'authenticated' | 'unauthenticated'
   const [page, setPage] = useState(pageFromPath) // 'pipes' | 'deliveries'
   const [pipes, setPipes] = useState([])
   const [targets, setTargets] = useState([])
@@ -51,6 +53,33 @@ export default function App() {
   }
 
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setPipes([])
+      setTargets([])
+      setConnections([])
+      setSelectedDeliveryId(null)
+      setAuthStatus('unauthenticated')
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      try {
+        await api.me()
+        if (active) setAuthStatus('authenticated')
+      } catch {
+        if (active) setAuthStatus('unauthenticated')
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (authStatus !== 'authenticated') return
     let active = true
     ;(async () => {
       try {
@@ -64,7 +93,20 @@ export default function App() {
     return () => {
       active = false
     }
-  }, [fetchWorkspace])
+  }, [authStatus, fetchWorkspace])
+
+  async function handleLogout() {
+    try {
+      await api.logout()
+    } catch {
+      // Clear local session view regardless of network errors.
+    }
+    setPipes([])
+    setTargets([])
+    setConnections([])
+    setSelectedDeliveryId(null)
+    window.location.href = '/'
+  }
 
   const targetsById = useMemo(() => {
     const map = new Map()
@@ -215,6 +257,25 @@ export default function App() {
     }
   }
 
+  if (authStatus === 'checking') {
+    return (
+      <div className="login-shell">
+        <div className="login-checking">Loading…</div>
+      </div>
+    )
+  }
+
+  if (authStatus === 'unauthenticated') {
+    return (
+      <LoginPage
+        onSuccess={() => {
+          setLoading(true)
+          setAuthStatus('authenticated')
+        }}
+      />
+    )
+  }
+
   return (
     <div className="app">
       <div className="topbar-wrap">
@@ -240,6 +301,16 @@ export default function App() {
               Deliveries
             </button>
           </nav>
+          <span className="topbar-divider topbar-divider-end" />
+          <button
+            type="button"
+            className="btn-icon topbar-logout"
+            onClick={handleLogout}
+            aria-label="Sign out"
+            title="Sign out"
+          >
+            <LogOut size={14} strokeWidth={2} />
+          </button>
         </header>
       </div>
 

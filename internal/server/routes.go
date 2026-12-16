@@ -8,6 +8,14 @@ import (
 	"github.com/slupx/hux/web"
 )
 
+// AuthHandler handles admin authentication and route protection middleware (DIP).
+type AuthHandler interface {
+	Login(w http.ResponseWriter, r *http.Request)
+	Logout(w http.ResponseWriter, r *http.Request)
+	Me(w http.ResponseWriter, r *http.Request)
+	RequireAuth(next http.Handler) http.Handler
+}
+
 // RoutingHandler handles CRUD endpoints for targets, pipes, and connections (DIP).
 type RoutingHandler interface {
 	CreateTarget(w http.ResponseWriter, r *http.Request)
@@ -44,6 +52,7 @@ type DeliveryHandler interface {
 }
 
 func (s *Server) MountRoutes(
+	authHandler AuthHandler,
 	routingHandler RoutingHandler,
 	ingestHandler IngestHandler,
 	deliveryHandler DeliveryHandler,
@@ -68,45 +77,57 @@ func (s *Server) MountRoutes(
 		})
 	}
 
-	if routingHandler != nil {
-		// TODO(security): Add authentication and rate limiting middleware to management API routes.
-		s.router.Route("/api/v1", func(r chi.Router) {
-			r.Route("/targets", func(r chi.Router) {
-				r.Post("/", routingHandler.CreateTarget)
-				r.Get("/", routingHandler.ListTargets)
-				r.Get("/{id}", routingHandler.GetTarget)
-				r.Put("/{id}", routingHandler.UpdateTarget)
-				r.Delete("/{id}", routingHandler.DeleteTarget)
-			})
+	s.router.Route("/api/v1", func(r chi.Router) {
+		if authHandler != nil {
+			r.Post("/auth/login", authHandler.Login)
+			r.Get("/auth/me", authHandler.Me)
+		}
 
-			r.Route("/pipes", func(r chi.Router) {
-				r.Post("/", routingHandler.CreatePipe)
-				r.Get("/", routingHandler.ListPipes)
-				r.Get("/{id}", routingHandler.GetPipe)
-				r.Put("/{id}", routingHandler.UpdatePipe)
-				r.Delete("/{id}", routingHandler.DeletePipe)
-				r.Get("/{id}/connections", routingHandler.ListPipeConnections)
-			})
+		// Protected management API routes.
+		// TODO(security): Add general API rate limiting middleware in addition to login rate limiting.
+		r.Group(func(r chi.Router) {
+			if authHandler != nil {
+				r.Use(authHandler.RequireAuth)
+				r.Post("/auth/logout", authHandler.Logout)
+			}
 
-			r.Route("/connections", func(r chi.Router) {
-				r.Post("/", routingHandler.CreateConnection)
-				r.Get("/", routingHandler.ListConnections)
-				r.Get("/{id}", routingHandler.GetConnection)
-				r.Put("/{id}", routingHandler.UpdateConnection)
-				r.Delete("/{id}", routingHandler.DeleteConnection)
-			})
+			if routingHandler != nil {
+				r.Route("/targets", func(r chi.Router) {
+					r.Post("/", routingHandler.CreateTarget)
+					r.Get("/", routingHandler.ListTargets)
+					r.Get("/{id}", routingHandler.GetTarget)
+					r.Put("/{id}", routingHandler.UpdateTarget)
+					r.Delete("/{id}", routingHandler.DeleteTarget)
+				})
+
+				r.Route("/pipes", func(r chi.Router) {
+					r.Post("/", routingHandler.CreatePipe)
+					r.Get("/", routingHandler.ListPipes)
+					r.Get("/{id}", routingHandler.GetPipe)
+					r.Put("/{id}", routingHandler.UpdatePipe)
+					r.Delete("/{id}", routingHandler.DeletePipe)
+					r.Get("/{id}/connections", routingHandler.ListPipeConnections)
+				})
+
+				r.Route("/connections", func(r chi.Router) {
+					r.Post("/", routingHandler.CreateConnection)
+					r.Get("/", routingHandler.ListConnections)
+					r.Get("/{id}", routingHandler.GetConnection)
+					r.Put("/{id}", routingHandler.UpdateConnection)
+					r.Delete("/{id}", routingHandler.DeleteConnection)
+				})
+			}
+
+			if deliveryHandler != nil {
+				r.Route("/deliveries", func(r chi.Router) {
+					r.Get("/", deliveryHandler.ListDeliveries)
+					r.Post("/retry-dlq", deliveryHandler.RetryAllDLQ)
+					r.Get("/{id}", deliveryHandler.GetDelivery)
+					r.Post("/{id}/retry", deliveryHandler.RetryDelivery)
+				})
+			}
 		})
-	}
-
-	if deliveryHandler != nil {
-		// TODO(security): Add authentication and rate limiting middleware to management API routes.
-		s.router.Route("/api/v1/deliveries", func(r chi.Router) {
-			r.Get("/", deliveryHandler.ListDeliveries)
-			r.Post("/retry-dlq", deliveryHandler.RetryAllDLQ)
-			r.Get("/{id}", deliveryHandler.GetDelivery)
-			r.Post("/{id}/retry", deliveryHandler.RetryDelivery)
-		})
-	}
+	})
 
 	dist, err := web.DistFS()
 	if err != nil {

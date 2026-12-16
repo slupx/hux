@@ -29,6 +29,8 @@ services:
       PORT: "8080"
       DATABASE_URL: "postgresql://${POSTGRES_USER:-hux}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-hux}?sslmode=disable"
       DELIVERY_WORKERS: ${DELIVERY_WORKERS:-50}
+      HUX_ADMIN_USER: ${HUX_ADMIN_USER:-admin}
+      HUX_ADMIN_PASSWORD: ${HUX_ADMIN_PASSWORD:?set HUX_ADMIN_PASSWORD in .env}
 
   prometheus:
     image: prom/prometheus:v3.2.1

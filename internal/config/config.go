@@ -8,6 +8,7 @@ import (
 
 const (
 	defaultEnv             = "dev"
+	defaultAdminUser       = "admin"
 	defaultDeliveryWorkers = 50
 )
 
@@ -16,12 +17,19 @@ type Config struct {
 	DatabaseURL     string
 	Port            string
 	DeliveryWorkers int
+	AdminUser       string
+	AdminPassword   string
 }
 
 func Load() *Config {
 	env := strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV")))
 	if env == "" {
 		env = defaultEnv
+	}
+
+	adminUser := strings.TrimSpace(os.Getenv("HUX_ADMIN_USER"))
+	if adminUser == "" {
+		adminUser = defaultAdminUser
 	}
 
 	workers := defaultDeliveryWorkers
@@ -36,6 +44,8 @@ func Load() *Config {
 		DatabaseURL:     os.Getenv("DATABASE_URL"),
 		Port:            os.Getenv("PORT"),
 		DeliveryWorkers: workers,
+		AdminUser:       adminUser,
+		AdminPassword:   os.Getenv("HUX_ADMIN_PASSWORD"),
 	}
 }
 

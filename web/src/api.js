@@ -1,13 +1,45 @@
 const API_BASE = '/api/v1'
 
+let onUnauthorized = null
+
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = fn
+}
+
+function readCookie(name) {
+  const prefix = `${name}=`
+  const parts = document.cookie ? document.cookie.split('; ') : []
+  for (const part of parts) {
+    if (part.startsWith(prefix)) {
+      return decodeURIComponent(part.slice(prefix.length))
+    }
+  }
+  return ''
+}
+
 async function request(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  const headers = {
+    'Content-Type': 'application/json',
+    ...options.headers,
+  }
+
+  if (method !== 'GET' && method !== 'HEAD' && path !== '/auth/login') {
+    const csrf = readCookie('hux_csrf')
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf
+    }
+  }
+
   const res = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...options.headers,
-    },
+    credentials: 'same-origin',
     ...options,
+    headers,
   })
+
+  if (res.status === 401 && !path.startsWith('/auth/') && onUnauthorized) {
+    onUnauthorized()
+  }
 
   if (res.status === 204) {
     return null
@@ -15,12 +47,22 @@ async function request(path, options = {}) {
 
   const data = await res.json().catch(() => null)
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`)
+    const err = new Error(data?.error || `Request failed (${res.status})`)
+    err.status = res.status
+    throw err
   }
   return data
 }
 
 export const api = {
+  me: () => request('/auth/me'),
+  login: (username, password) =>
+    request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => request('/auth/logout', { method: 'POST' }),
+
   listPipes: () => request('/pipes'),
   createPipe: (name) =>
     request('/pipes', { method: 'POST', body: JSON.stringify({ name }) }),

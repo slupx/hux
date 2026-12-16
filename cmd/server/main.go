@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/joho/godotenv"
+	"github.com/slupx/hux/internal/auth"
 	"github.com/slupx/hux/internal/config"
 	"github.com/slupx/hux/internal/delivery"
 	"github.com/slupx/hux/internal/ingest"
@@ -30,6 +31,12 @@ func main() {
 		handler = slog.NewTextHandler(os.Stdout, opts)
 	}
 	slog.SetDefault(slog.New(handler))
+
+	authService, err := auth.NewService(cfg.AdminUser, cfg.AdminPassword, cfg.IsProd())
+	if err != nil {
+		slog.Error("invalid auth configuration", "err", err)
+		os.Exit(1)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -61,7 +68,7 @@ func main() {
 	ingestHandler := ingest.NewHandler(ingestRepo).WithMetrics(appMetrics)
 
 	svr := server.New(cfg.Port)
-	svr.MountRoutes(routingHandler, ingestHandler, deliveryHandler, appMetrics.Handler())
+	svr.MountRoutes(authService, routingHandler, ingestHandler, deliveryHandler, appMetrics.Handler())
 
 	if err := svr.Start(ctx); err != nil {
 		slog.Error("server exited with error", "err", err)
