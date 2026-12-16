@@ -10,21 +10,23 @@ Self-hosted webhook broker shipped as a single Go binary with an embedded React 
 
 ## Features
 
-- **PostgreSQL-native queue**: Uses `FOR UPDATE SKIP LOCKED` with `LISTEN/NOTIFY` and a periodic fallback repoll — zero external broker dependencies, safe for horizontal scaling and graceful shutdowns.
-- **Retries & Dead Letter Queue**: Exponential backoff on failed deliveries, automatic DLQ promotion after max attempts, and single or filtered bulk DLQ replay.
-- **Byte-for-byte payload preservation**: Stores raw webhook bodies (`bytea`) and headers (`jsonb`) unmodified so downstream targets can verify HMAC signatures.
-- **Embedded UI & Admin Auth**: Single-binary React dashboard (`//go:embed`) protected by `HttpOnly` session cookies and CSRF tokens for managing Pipes, Targets, Connections, and inspecting delivery payloads and attempt history.
-- **Observability**: Environment-aware `log/slog` logging (text in `dev`, JSON in `prod`), Prometheus `/metrics` endpoint (`hux_events_ingested_total`, `hux_deliveries_total`, `hux_delivery_duration_seconds`), and an optional Prometheus + Grafana monitoring stack.
+- **PostgreSQL-native queue:** Uses `FOR UPDATE SKIP LOCKED` with `LISTEN/NOTIFY` and a periodic fallback repoll — zero external broker dependencies, with horizontal scaling and graceful shutdown out of the box.
+- **Fan-out routing:** Ingest once into a Pipe and reliably fan out deliveries to multiple independent Targets.
+- **Retries & Dead Letter Queue:** Exponential backoff on failed deliveries, automatic DLQ promotion after max attempts, and single or filtered bulk replay.
+- **Byte-for-byte payload preservation:** Stores raw webhook bodies (`bytea`) and headers (`jsonb`) unmodified so downstream targets can verify HMAC signatures.
+- **Embedded UI & Admin Auth:** Single-binary React dashboard (`//go:embed`) protected by `HttpOnly` session cookies and CSRF tokens to manage routing and inspect delivery history.
+- **Observability:** Structured `log/slog` logging (text in `dev`, JSON in `prod`), Prometheus `/metrics` endpoint, and an optional Prometheus + Grafana stack via Docker Compose profiles.
 
 ## Quick Start (Deploy on a VPS)
 
 Prerequisite: Docker and the Docker Compose plugin installed on your server.
 
-### 1. Clone the repository
+### 1. Download `docker-compose.yml` and `.env.example`
 
 ```bash
-git clone https://github.com/slupx/hux.git
-cd hux
+mkdir hux && cd hux
+curl -fsSLO https://raw.githubusercontent.com/slupx/hux/main/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/slupx/hux/main/.env.example
 ```
 
 ### 2. Create your `.env` file
@@ -62,9 +64,15 @@ Default (`db` + `hux` pulled from `ghcr.io/slupx/hux:latest`):
 docker compose up -d
 ```
 
-With Prometheus + Grafana (`monitoring` profile):
+Optional: if you also want Prometheus + Grafana (`monitoring` profile), download the `deploy/` configs and start with `--profile monitoring`:
 
 ```bash
+mkdir -p deploy/prometheus deploy/grafana/provisioning/datasources deploy/grafana/provisioning/dashboards deploy/grafana/dashboards
+curl -fsSL https://raw.githubusercontent.com/slupx/hux/main/deploy/prometheus/prometheus.yml -o deploy/prometheus/prometheus.yml
+curl -fsSL https://raw.githubusercontent.com/slupx/hux/main/deploy/grafana/provisioning/datasources/prometheus.yml -o deploy/grafana/provisioning/datasources/prometheus.yml
+curl -fsSL https://raw.githubusercontent.com/slupx/hux/main/deploy/grafana/provisioning/dashboards/dashboards.yml -o deploy/grafana/provisioning/dashboards/dashboards.yml
+curl -fsSL https://raw.githubusercontent.com/slupx/hux/main/deploy/grafana/dashboards/hux.json -o deploy/grafana/dashboards/hux.json
+
 docker compose --profile monitoring up -d
 ```
 
@@ -74,21 +82,6 @@ Check that containers are running and migrations succeeded:
 docker compose ps
 docker compose logs -f hux
 ```
-
-### 4. Open the UI & send a test webhook
-
-1. Visit `http://<your-server-ip>:8080` (for production, put a reverse proxy like Caddy or Nginx with HTTPS in front of port `8080` so `Secure` session cookies work over TLS).
-2. Sign in with `HUX_ADMIN_USER` and `HUX_ADMIN_PASSWORD`.
-3. Create a **Target** (your destination URL), create a **Pipe**, and drag the target onto the pipe.
-4. Send a test webhook to the pipe's URL:
-
-```bash
-curl -X POST http://<your-server-ip>:8080/in/<pipe-slug> \
-  -H "Content-Type: application/json" \
-  -d '{"event":"ping"}'
-```
-
-If you enabled `--profile monitoring`, Prometheus (`127.0.0.1:9090`) and Grafana (`127.0.0.1:3000`, pre-loaded with the `hux — Webhook Broker` dashboard) are bound to localhost — access them via SSH port forwarding (`ssh -L 3000:127.0.0.1:3000 user@your-vps`).
 
 ### Updating to the latest release
 
@@ -118,31 +111,31 @@ All variables from [.env.example](.env.example):
 
 ### Core Application
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `APP_ENV` | `dev` | `dev` uses human-readable text logs and non-secure cookies for `http://localhost`; `prod` / `production` switches to JSON logs and `Secure` cookies (hardcoded to `prod` in `docker-compose.yml` and `Dockerfile`). |
-| `PORT` | `8080` | Port `hux` listens on (and host port mapped in `docker-compose.yml`). |
-| `DELIVERY_WORKERS` | `50` | Number of concurrent outbound webhook delivery worker goroutines. |
-| `GOMEMLIMIT` | `256MiB` | Soft memory limit for the Go garbage collector. |
-| `HUX_ADMIN_USER` | `admin` | Admin username for the web UI and `/api/v1/*` API. |
-| `HUX_ADMIN_PASSWORD` | — *(required)* | Admin password. Server refuses to start if unset. |
+| Variable             | Default        | Description                                                                                                                                                                                                         |
+| -------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `APP_ENV`            | `dev`          | `dev` uses human-readable text logs and non-secure cookies for `http://localhost`; `prod` / `production` switches to JSON logs and `Secure` cookies (hardcoded to `prod` in `docker-compose.yml` and `Dockerfile`). |
+| `PORT`               | `8080`         | Port `hux` listens on (and host port mapped in `docker-compose.yml`).                                                                                                                                               |
+| `DELIVERY_WORKERS`   | `50`           | Number of concurrent outbound webhook delivery worker goroutines.                                                                                                                                                   |
+| `GOMEMLIMIT`         | `256MiB`       | Soft memory limit for the Go garbage collector.                                                                                                                                                                     |
+| `HUX_ADMIN_USER`     | `admin`        | Admin username for the web UI and `/api/v1/*` API.                                                                                                                                                                  |
+| `HUX_ADMIN_PASSWORD` | — _(required)_ | Admin password. Server refuses to start if unset.                                                                                                                                                                   |
 
 ### Local Development (`docker-compose.local.yml`)
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `DATABASE_URL` | — *(required locally)* | PostgreSQL connection string used when running `cmd/server` directly outside Docker (constructed automatically from `POSTGRES_*` inside `docker-compose.yml`). |
-| `GOOSE_MIGRATION_DIR` | `internal/storage/migrations` | Directory read by the `goose` CLI when running `make migrate-up` / `make migrate-down` manually. |
+| Variable              | Default                       | Description                                                                                                                                                    |
+| --------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`        | — _(required locally)_        | PostgreSQL connection string used when running `cmd/server` directly outside Docker (constructed automatically from `POSTGRES_*` inside `docker-compose.yml`). |
+| `GOOSE_MIGRATION_DIR` | `internal/storage/migrations` | Directory read by the `goose` CLI when running `make migrate-up` / `make migrate-down` manually.                                                               |
 
 ### Production Stack (`docker-compose.yml`)
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `POSTGRES_USER` | `hux` | PostgreSQL role created by the `db` container and used in `hux`'s `DATABASE_URL`. |
-| `POSTGRES_PASSWORD` | — *(required)* | PostgreSQL password for the `db` container. |
-| `POSTGRES_DB` | `hux` | PostgreSQL database name created on first boot. |
-| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin username (used when `--profile monitoring` is enabled). |
-| `GRAFANA_ADMIN_PASSWORD` | — | Grafana admin password (set when using `--profile monitoring`). |
+| Variable                 | Default        | Description                                                                       |
+| ------------------------ | -------------- | --------------------------------------------------------------------------------- |
+| `POSTGRES_USER`          | `hux`          | PostgreSQL role created by the `db` container and used in `hux`'s `DATABASE_URL`. |
+| `POSTGRES_PASSWORD`      | — _(required)_ | PostgreSQL password for the `db` container.                                       |
+| `POSTGRES_DB`            | `hux`          | PostgreSQL database name created on first boot.                                   |
+| `GRAFANA_ADMIN_USER`     | `admin`        | Grafana admin username (used when `--profile monitoring` is enabled).             |
+| `GRAFANA_ADMIN_PASSWORD` | —              | Grafana admin password (set when using `--profile monitoring`).                   |
 
 ## Tech Stack
 
