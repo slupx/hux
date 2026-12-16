@@ -1,9 +1,8 @@
-# hux
-
-<p>
-  <img style="width: 400px; max-width: 100%; height: auto" src=".github/assets/banner.png" alt="hux banner" width="100%" />
+<p align="center">
+  <img src=".github/assets/banner.png" alt="hux banner" width="100%" />
 </p>
 
+# hux
 
 Self-hosted webhook broker shipped as a single Go binary with an embedded React UI and PostgreSQL-backed reliable delivery. Ingest webhooks on unique pipe URLs, fan out to multiple targets, and inspect or replay deliveries without running Redis, RabbitMQ, or Kafka.
 
@@ -14,58 +13,91 @@ Self-hosted webhook broker shipped as a single Go binary with an embedded React 
 - **PostgreSQL-native queue**: Uses `FOR UPDATE SKIP LOCKED` with `LISTEN/NOTIFY` and a periodic fallback repoll — zero external broker dependencies, safe for horizontal scaling and graceful shutdowns.
 - **Retries & Dead Letter Queue**: Exponential backoff on failed deliveries, automatic DLQ promotion after max attempts, and single or filtered bulk DLQ replay.
 - **Byte-for-byte payload preservation**: Stores raw webhook bodies (`bytea`) and headers (`jsonb`) unmodified so downstream targets can verify HMAC signatures.
-- **Embedded Studio UI**: Single-binary web dashboard (`//go:embed`) for managing Pipes, Targets, Connections, and inspecting delivery payloads and attempt history.
-- **Observability**: Structured JSON logging via `log/slog` and a Prometheus `/metrics` endpoint (`hux_events_ingested_total`, `hux_deliveries_total`, `hux_delivery_duration_seconds`).
+- **Embedded UI & Admin Auth**: Single-binary React dashboard (`//go:embed`) protected by `HttpOnly` session cookies and CSRF tokens for managing Pipes, Targets, Connections, and inspecting delivery payloads and attempt history.
+- **Observability**: Environment-aware `log/slog` logging (text in `dev`, JSON in `prod`), Prometheus `/metrics` endpoint (`hux_events_ingested_total`, `hux_deliveries_total`, `hux_delivery_duration_seconds`), and an optional Prometheus + Grafana monitoring stack.
 
-## Quick Start
+## Quick Start (Deploy on a VPS)
 
-### Docker Compose
+Prerequisite: Docker and the Docker Compose plugin installed on your server.
 
-Create a `docker-compose.yml`:
-
-```yaml
-services:
-  db:
-    image: postgres:18-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: admin
-      POSTGRES_PASSWORD: password
-      POSTGRES_DB: db
-    volumes:
-      - pgdata:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U admin -d db"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-  hux:
-    build: .
-    restart: unless-stopped
-    depends_on:
-      db:
-        condition: service_healthy
-    ports:
-      - "8080:8080"
-    environment:
-      PORT: "8080"
-      DATABASE_URL: "postgresql://admin:password@db:5432/db?sslmode=disable"
-      DELIVERY_WORKERS: "50"
-
-volumes:
-  pgdata:
-```
-
-Start the stack (database migrations run automatically on startup):
+### 1. Clone the repository
 
 ```bash
-docker compose up --build
+git clone https://github.com/slupx/hux.git
+cd hux
 ```
 
-Open `http://localhost:8080` to access the Studio UI, create a pipe and target, and send test webhooks to `POST http://localhost:8080/in/<slug>`.
+### 2. Create your `.env` file
 
-### Local Development
+Copy the template and replace the placeholder passwords:
+
+```bash
+cp .env.example .env
+```
+
+Minimal `.env` for running `docker-compose.yml` on a VPS:
+
+```env
+PORT=8080
+DELIVERY_WORKERS=50
+GOMEMLIMIT=256MiB
+
+HUX_ADMIN_USER=admin
+HUX_ADMIN_PASSWORD=your-strong-admin-password
+
+POSTGRES_USER=hux
+POSTGRES_PASSWORD=your-strong-db-password
+POSTGRES_DB=hux
+
+# Only needed if you enable the monitoring profile
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=your-strong-grafana-password
+```
+
+### 3. Start the stack
+
+Default (`db` + `hux` pulled from `ghcr.io/slupx/hux:latest`):
+
+```bash
+docker compose up -d
+```
+
+With Prometheus + Grafana (`monitoring` profile):
+
+```bash
+docker compose --profile monitoring up -d
+```
+
+Check that containers are running and migrations succeeded:
+
+```bash
+docker compose ps
+docker compose logs -f hux
+```
+
+### 4. Open the UI & send a test webhook
+
+1. Visit `http://<your-server-ip>:8080` (for production, put a reverse proxy like Caddy or Nginx with HTTPS in front of port `8080` so `Secure` session cookies work over TLS).
+2. Sign in with `HUX_ADMIN_USER` and `HUX_ADMIN_PASSWORD`.
+3. Create a **Target** (your destination URL), create a **Pipe**, and drag the target onto the pipe.
+4. Send a test webhook to the pipe's URL:
+
+```bash
+curl -X POST http://<your-server-ip>:8080/in/<pipe-slug> \
+  -H "Content-Type: application/json" \
+  -d '{"event":"ping"}'
+```
+
+If you enabled `--profile monitoring`, Prometheus (`127.0.0.1:9090`) and Grafana (`127.0.0.1:3000`, pre-loaded with the `hux — Webhook Broker` dashboard) are bound to localhost — access them via SSH port forwarding (`ssh -L 3000:127.0.0.1:3000 user@your-vps`).
+
+### Updating to the latest release
+
+```bash
+docker compose pull hux
+docker compose up -d
+```
+
+## Local Development
 
 ```bash
 cp .env.example .env
@@ -74,19 +106,43 @@ make build-web      # builds web/dist for go:embed
 make server-run     # runs cmd/server/main.go
 ```
 
-An optional mock webhook receiver is included for local testing (`50–200ms` latency, configurable failure rate):
+Optional mock target for testing deliveries, latency (`50–200ms`), retries, and DLQ:
 
 ```bash
 go run ./cmd/mock-target -port 9000 -fail-rate 0.25
 ```
 
-### Environment Variables
+## Environment Variables
 
-| Variable | Required | Default | Description |
-| --- | --- | --- | --- |
-| `DATABASE_URL` | Yes | — | PostgreSQL connection URI |
-| `PORT` | Yes | `8080` (Docker) | HTTP listen port |
-| `DELIVERY_WORKERS` | No | `50` | Number of concurrent delivery worker goroutines |
+All variables from [.env.example](.env.example):
+
+### Core Application
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `APP_ENV` | `dev` | `dev` uses human-readable text logs and non-secure cookies for `http://localhost`; `prod` / `production` switches to JSON logs and `Secure` cookies (hardcoded to `prod` in `docker-compose.yml` and `Dockerfile`). |
+| `PORT` | `8080` | Port `hux` listens on (and host port mapped in `docker-compose.yml`). |
+| `DELIVERY_WORKERS` | `50` | Number of concurrent outbound webhook delivery worker goroutines. |
+| `GOMEMLIMIT` | `256MiB` | Soft memory limit for the Go garbage collector. |
+| `HUX_ADMIN_USER` | `admin` | Admin username for the web UI and `/api/v1/*` API. |
+| `HUX_ADMIN_PASSWORD` | — *(required)* | Admin password. Server refuses to start if unset. |
+
+### Local Development (`docker-compose.local.yml`)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | — *(required locally)* | PostgreSQL connection string used when running `cmd/server` directly outside Docker (constructed automatically from `POSTGRES_*` inside `docker-compose.yml`). |
+| `GOOSE_MIGRATION_DIR` | `internal/storage/migrations` | Directory read by the `goose` CLI when running `make migrate-up` / `make migrate-down` manually. |
+
+### Production Stack (`docker-compose.yml`)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `POSTGRES_USER` | `hux` | PostgreSQL role created by the `db` container and used in `hux`'s `DATABASE_URL`. |
+| `POSTGRES_PASSWORD` | — *(required)* | PostgreSQL password for the `db` container. |
+| `POSTGRES_DB` | `hux` | PostgreSQL database name created on first boot. |
+| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin username (used when `--profile monitoring` is enabled). |
+| `GRAFANA_ADMIN_PASSWORD` | — | Grafana admin password (set when using `--profile monitoring`). |
 
 ## Tech Stack
 
@@ -96,8 +152,9 @@ go run ./cmd/mock-target -port 9000 -fail-rate 0.25
 
 ## Roadmap
 
+- [x] Admin authentication for management UI and API
 - [ ] CLI tunnel (`cmd/cli`) to stream and replay production webhooks directly to `localhost`
 - [ ] Webhook payload schema drift detection and alerts
 - [ ] Inbound HMAC signature verification per pipe
-- [ ] Authentication and per-slug rate limiting
+- [ ] Per-slug and management API rate limiting
 - [ ] Outbound SSRF protection for target URL resolution
