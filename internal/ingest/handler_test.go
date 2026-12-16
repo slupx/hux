@@ -13,12 +13,14 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/slupx/hux/internal/stream"
 )
 
 type mockStore struct {
 	lastSlug  string
 	lastInput EventInput
 	result    *IngestResult
+	event     *stream.StreamEvent
 	err       error
 }
 
@@ -29,6 +31,16 @@ func (m *mockStore) Ingest(_ context.Context, slug string, input EventInput) (*I
 		return nil, m.err
 	}
 	return m.result, nil
+}
+
+func (m *mockStore) GetEvent(_ context.Context, _ uuid.UUID) (*stream.StreamEvent, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.event == nil {
+		return nil, ErrEventNotFound
+	}
+	return m.event, nil
 }
 
 func newTestRouter(store Store) chi.Router {

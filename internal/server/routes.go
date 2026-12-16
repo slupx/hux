@@ -38,9 +38,15 @@ type RoutingHandler interface {
 	DeleteConnection(w http.ResponseWriter, r *http.Request)
 }
 
-// IngestHandler handles incoming webhook ingestion requests (DIP).
+// IngestHandler handles incoming webhook ingestion and stored event retrieval (DIP).
 type IngestHandler interface {
 	HandleIngest(w http.ResponseWriter, r *http.Request)
+	HandleGetEvent(w http.ResponseWriter, r *http.Request)
+}
+
+// StreamHandler handles live WebSocket event streaming for CLI listeners (DIP).
+type StreamHandler interface {
+	HandleListen(w http.ResponseWriter, r *http.Request)
 }
 
 // DeliveryHandler handles listing, inspecting, and retrying deliveries (DIP).
@@ -56,6 +62,7 @@ func (s *Server) MountRoutes(
 	routingHandler RoutingHandler,
 	ingestHandler IngestHandler,
 	deliveryHandler DeliveryHandler,
+	streamHandler StreamHandler,
 	metricsHandler http.Handler,
 ) {
 	s.router.Get("/health", func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +114,9 @@ func (s *Server) MountRoutes(
 					r.Put("/{id}", routingHandler.UpdatePipe)
 					r.Delete("/{id}", routingHandler.DeletePipe)
 					r.Get("/{id}/connections", routingHandler.ListPipeConnections)
+					if streamHandler != nil {
+						r.Get("/{id}/stream", streamHandler.HandleListen)
+					}
 				})
 
 				r.Route("/connections", func(r chi.Router) {
@@ -116,6 +126,10 @@ func (s *Server) MountRoutes(
 					r.Put("/{id}", routingHandler.UpdateConnection)
 					r.Delete("/{id}", routingHandler.DeleteConnection)
 				})
+			}
+
+			if ingestHandler != nil {
+				r.Get("/events/{id}", ingestHandler.HandleGetEvent)
 			}
 
 			if deliveryHandler != nil {

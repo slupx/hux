@@ -96,12 +96,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userHash := sha256.Sum256([]byte(req.Username))
-	passHash := sha256.Sum256([]byte(req.Password))
-	userOK := subtle.ConstantTimeCompare(userHash[:], s.userDigest[:]) == 1
-	passOK := subtle.ConstantTimeCompare(passHash[:], s.passDigest[:]) == 1
-
-	if !userOK || !passOK {
+	if !s.verifyCredentials(req.Username, req.Password) {
 		slog.Warn("failed admin login attempt", "remote_ip", clientIP(r))
 		writeError(w, http.StatusUnauthorized, "invalid username or password")
 		return
@@ -172,10 +167,20 @@ func (s *Service) Me(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RequireAuth enforces a valid server-side session and validates the double-submit
-// CSRF token on all state-changing HTTP methods.
+// RequireAuth enforces either valid HTTP Basic Auth (for CLI clients) or a valid
+// server-side session cookie with double-submit CSRF validation on state-changing methods.
 func (s *Service) RequireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, pass, hasBasic := r.BasicAuth(); hasBasic {
+			if !s.verifyCredentials(user, pass) {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			next.ServeHTTP(w, r)
+			return
+		}
+
 		if _, ok := s.validSession(r); !ok {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
@@ -194,6 +199,14 @@ func (s *Service) RequireAuth(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Service) verifyCredentials(username, password string) bool {
+	userHash := sha256.Sum256([]byte(username))
+	passHash := sha256.Sum256([]byte(password))
+	userOK := subtle.ConstantTimeCompare(userHash[:], s.userDigest[:]) == 1
+	passOK := subtle.ConstantTimeCompare(passHash[:], s.passDigest[:]) == 1
+	return userOK && passOK
 }
 
 func (s *Service) validSession(r *http.Request) (session, bool) {

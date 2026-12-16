@@ -120,4 +120,22 @@ func TestAuthLoginCSRFAndLogoutFlow(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after logout, got %d", rec.Code)
 	}
+
+	// Valid Basic Auth (CLI) -> 200 without session cookie or CSRF
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/protected", nil)
+	req.SetBasicAuth("admin", "super-secret-password")
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for valid basic auth, got %d", rec.Code)
+	}
+
+	// Invalid Basic Auth -> 401
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/protected", nil)
+	req.SetBasicAuth("admin", "wrong")
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for invalid basic auth, got %d", rec.Code)
+	}
 }

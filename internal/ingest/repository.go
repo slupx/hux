@@ -5,15 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/slupx/hux/internal/stream"
 )
 
 const deliveryNotifyChannel = "new_delivery"
 
-var ErrPipeNotFound = errors.New("pipe not found")
+var (
+	ErrPipeNotFound  = errors.New("pipe not found")
+	ErrEventNotFound = errors.New("event not found")
+)
 
 type Repository struct {
 	db *pgxpool.Pool
@@ -92,4 +97,40 @@ func (r *Repository) Ingest(ctx context.Context, slug string, input EventInput) 
 	}
 
 	return result, nil
+}
+
+// GetEvent fetches a stored immutable webhook event by ID for CLI replay.
+func (r *Repository) GetEvent(ctx context.Context, id uuid.UUID) (*stream.StreamEvent, error) {
+	const query = `
+		SELECT id, pipe_id, method, headers, raw_body, received_at
+		FROM events
+		WHERE id = $1
+	`
+
+	var (
+		ev         stream.StreamEvent
+		headersRaw []byte
+	)
+	if err := r.db.QueryRow(ctx, query, id).Scan(
+		&ev.ID,
+		&ev.PipeID,
+		&ev.Method,
+		&headersRaw,
+		&ev.RawBody,
+		&ev.ReceivedAt,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrEventNotFound
+		}
+		return nil, fmt.Errorf("get event: %w", err)
+	}
+
+	ev.Headers = make(http.Header)
+	if len(headersRaw) > 0 {
+		if err := json.Unmarshal(headersRaw, &ev.Headers); err != nil {
+			return nil, fmt.Errorf("unmarshal event headers: %w", err)
+		}
+	}
+
+	return &ev, nil
 }

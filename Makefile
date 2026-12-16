@@ -7,7 +7,10 @@ web-build:
 	@cd web && npm ci && npm run build
 
 build:
-	@go build -o bin/hux ./cmd/hux
+	@go build -o bin/hux-server ./cmd/server
+
+build-cli:
+	@go build -o bin/hux ./cmd/cli
 
 server-run:
 	@go run cmd/server/main.go

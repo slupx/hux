@@ -1,5 +1,5 @@
-import { X } from "lucide-react";
-import { useState } from "react";
+import { Check, Copy, Pencil, Terminal, X } from "lucide-react";
+import { useEffect, useState } from "react";
 
 const NODE_HEIGHT = 52;
 const NODE_GAP = 10;
@@ -21,6 +21,42 @@ export default function PipeDiagram({
   const [nameDraft, setNameDraft] = useState(pipe.name || "");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [cliModalOpen, setCliModalOpen] = useState(false);
+  const [localTargetURL, setLocalTargetURL] = useState(
+    "http://localhost:3000/webhook",
+  );
+  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  useEffect(() => {
+    if (!cliModalOpen) return;
+    function onKeyDown(e) {
+      if (e.key === "Escape") setCliModalOpen(false);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [cliModalOpen]);
+
+  const origin = window.location.origin;
+  const targetArg = localTargetURL.trim() || "http://localhost:3000/webhook";
+  const commandLines = [
+    "hux listen \\",
+    `  --pipe ${pipe.id} \\`,
+    origin !== "http://localhost:8080"
+      ? `  --to ${targetArg} \\`
+      : `  --to ${targetArg}`,
+    ...(origin !== "http://localhost:8080" ? [`  --server ${origin}`] : []),
+  ];
+  const listenCommand = commandLines.join("\n");
+
+  async function handleCopyCommand() {
+    try {
+      await navigator.clipboard.writeText(listenCommand);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  }
 
   const pipeURL = `${window.location.origin}/in/${pipe.slug}`;
   const count = connections.length;
@@ -137,14 +173,44 @@ export default function PipeDiagram({
                     </button>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    className="btn-text-danger btn-icon"
-                    onClick={() => setConfirmDelete(true)}
-                    aria-label={`Delete ${pipe.name || "pipe"}`}
-                  >
-                    <X size={14} strokeWidth={2} />
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="btn-icon"
+                      onClick={() => {
+                        setConfirmDelete(false);
+                        setCliModalOpen(true);
+                      }}
+                      aria-label={`CLI listen command for ${pipe.name || "pipe"}`}
+                      title="CLI listen command"
+                    >
+                      <Terminal size={13} strokeWidth={2} />
+                    </button>
+                    {!editing && (
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        onClick={() => {
+                          setNameDraft(pipe.name || "");
+                          setEditing(true);
+                          setConfirmDelete(false);
+                        }}
+                        aria-label={`Rename ${pipe.name || "pipe"}`}
+                        title="Rename pipe"
+                      >
+                        <Pencil size={13} strokeWidth={2} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-text-danger btn-icon"
+                      onClick={() => setConfirmDelete(true)}
+                      aria-label={`Delete ${pipe.name || "pipe"}`}
+                      title="Delete pipe"
+                    >
+                      <X size={14} strokeWidth={2} />
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -242,6 +308,82 @@ export default function PipeDiagram({
           )}
         </div>
       </div>
+
+      {cliModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setCliModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="CLI listen command"
+        >
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <div className="modal-title-group">
+                <Terminal size={15} strokeWidth={2} className="modal-icon" />
+                <span className="modal-title">Listen to</span>
+                <span className="modal-pipe-badge">
+                  {pipe.name || "Untitled"}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-icon"
+                onClick={() => setCliModalOpen(false)}
+                aria-label="Close modal"
+              >
+                <X size={15} strokeWidth={2} />
+              </button>
+            </div>
+
+            <div className="modal-body">
+              <label className="modal-field">
+                <span className="modal-label">Local destination URL</span>
+                <input
+                  type="text"
+                  className="input input-mono"
+                  value={localTargetURL}
+                  onChange={(e) => setLocalTargetURL(e.target.value)}
+                  placeholder="http://localhost:3000/webhook"
+                  autoFocus
+                />
+              </label>
+
+              <div className="modal-field">
+                <span className="modal-label">Command</span>
+                <pre className="code-block modal-cmd">{listenCommand}</pre>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleCopyCommand}
+                >
+                  {copiedCmd ? (
+                    <>
+                      <Check size={14} strokeWidth={2.2} />
+                      Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} strokeWidth={2} />
+                      Copy command
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="modal-footer">
+                Need the CLI?{" "}
+                <code className="inline-code">
+                  go install github.com/slupx/hux/cmd/hux@latest
+                </code>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

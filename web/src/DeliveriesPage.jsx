@@ -544,6 +544,17 @@ export default function DeliveriesPage({
                     <span className="route-target">{detail.target_name}</span>
                   </div>
                   <div className="detail-target-url">{detail.target_url}</div>
+                  <div className="detail-event-row">
+                    <span className="detail-event-label">event_id</span>
+                    <button
+                      type="button"
+                      className="id-copy-btn detail-event-id"
+                      onClick={(e) => handleCopyId(e, detail.event_id)}
+                      title={`Copy ${detail.event_id}`}
+                    >
+                      {copiedId === detail.event_id ? 'copied' : detail.event_id}
+                    </button>
+                  </div>
                 </div>
 
                 <section className="detail-section">

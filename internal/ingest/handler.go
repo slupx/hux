@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/slupx/hux/internal/stream"
 )
 
 const (
@@ -21,6 +23,7 @@ const (
 // Store defines the persistence contract required by Handler (Dependency Inversion Principle).
 type Store interface {
 	Ingest(ctx context.Context, slug string, input EventInput) (*IngestResult, error)
+	GetEvent(ctx context.Context, id uuid.UUID) (*stream.StreamEvent, error)
 }
 
 // Metrics defines the instrumentation contract for webhook ingestion (DIP).
@@ -28,9 +31,15 @@ type Metrics interface {
 	IncEventsIngested()
 }
 
+// Publisher broadcasts newly ingested events to live WebSocket listeners (DIP).
+type Publisher interface {
+	Publish(event stream.StreamEvent)
+}
+
 type Handler struct {
-	store   Store
-	metrics Metrics
+	store     Store
+	metrics   Metrics
+	publisher Publisher
 }
 
 func NewHandler(store Store) *Handler {
@@ -39,6 +48,11 @@ func NewHandler(store Store) *Handler {
 
 func (h *Handler) WithMetrics(m Metrics) *Handler {
 	h.metrics = m
+	return h
+}
+
+func (h *Handler) WithPublisher(p Publisher) *Handler {
+	h.publisher = p
 	return h
 }
 
@@ -98,6 +112,16 @@ func (h *Handler) HandleIngest(w http.ResponseWriter, r *http.Request) {
 	if h.metrics != nil {
 		h.metrics.IncEventsIngested()
 	}
+	if h.publisher != nil {
+		h.publisher.Publish(stream.StreamEvent{
+			ID:         result.EventID,
+			PipeID:     result.PipeID,
+			Method:     input.Method,
+			Headers:    input.Headers,
+			RawBody:    input.RawBody,
+			ReceivedAt: result.ReceivedAt,
+		})
+	}
 	slog.Info("event ingested",
 		"event_id", result.EventID.String(),
 		"pipe_id", result.PipeID.String(),
@@ -106,6 +130,28 @@ func (h *Handler) HandleIngest(w http.ResponseWriter, r *http.Request) {
 	)
 
 	writeJSON(w, http.StatusAccepted, result)
+}
+
+// HandleGetEvent returns the raw stored event for GET /api/v1/events/{id} (used by `hux replay`).
+func (h *Handler) HandleGetEvent(w http.ResponseWriter, r *http.Request) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid event id")
+		return
+	}
+
+	event, err := h.store.GetEvent(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, ErrEventNotFound) {
+			writeError(w, http.StatusNotFound, "event not found")
+			return
+		}
+		slog.Error("get event internal error", "event_id", id.String(), "err", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, event)
 }
 
 // isPostgresSafeJSON checks whether b is valid JSON and free of NUL escape sequences

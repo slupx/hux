@@ -16,6 +16,7 @@ import (
 	"github.com/slupx/hux/internal/routing"
 	"github.com/slupx/hux/internal/server"
 	"github.com/slupx/hux/internal/storage"
+	"github.com/slupx/hux/internal/stream"
 )
 
 func main() {
@@ -64,11 +65,14 @@ func main() {
 	routingRepo := routing.NewRepository(pool)
 	routingHandler := routing.NewHandler(routingRepo)
 
+	streamHub := stream.NewHub()
+	streamHandler := stream.NewHandler(streamHub)
+
 	ingestRepo := ingest.NewRepository(pool)
-	ingestHandler := ingest.NewHandler(ingestRepo).WithMetrics(appMetrics)
+	ingestHandler := ingest.NewHandler(ingestRepo).WithMetrics(appMetrics).WithPublisher(streamHub)
 
 	svr := server.New(cfg.Port)
-	svr.MountRoutes(authService, routingHandler, ingestHandler, deliveryHandler, appMetrics.Handler())
+	svr.MountRoutes(authService, routingHandler, ingestHandler, deliveryHandler, streamHandler, appMetrics.Handler())
 
 	if err := svr.Start(ctx); err != nil {
 		slog.Error("server exited with error", "err", err)
