@@ -1,5 +1,5 @@
-<p align="center">
-  <img src=".github/assets/banner.png" alt="hux banner" width="100%" />
+<p>
+  <img src=".github/assets/banner.png" alt="hux" width="320" />
 </p>
 
 # hux
