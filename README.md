@@ -6,7 +6,20 @@
 
 Self-hosted webhook broker shipped as a single Go binary with an embedded React UI and PostgreSQL-backed reliable delivery. Ingest webhooks on unique pipe URLs, fan out to multiple targets, and inspect or replay deliveries without running Redis, RabbitMQ, or Kafka.
 
-![hux Studio Dashboard](.github/assets/dashboard.png)
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src=".github/assets/pipes_dashboard.png" alt="hux Pipes & Targets Editor" width="100%" />
+      <br />
+      <sub><b>Pipes &amp; Targets</b> — visual routing &amp; drag-and-drop fan-out</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src=".github/assets/deliveries_dashboard.png" alt="hux Deliveries Inspector" width="100%" />
+      <br />
+      <sub><b>Deliveries</b> — filtering, payload inspection &amp; DLQ replay</sub>
+    </td>
+  </tr>
+</table>
 
 ## Features
 
