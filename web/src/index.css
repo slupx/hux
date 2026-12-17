@@ -371,17 +371,27 @@ select {
 
 /* Empty State */
 .empty {
-  padding: 44px 20px;
+  min-height: 220px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   text-align: center;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 18px;
   box-shadow: var(--shadow-float);
-  color: var(--text-secondary);
+  color: var(--text-muted);
+  font-size: 16px;
 }
 
 .empty p {
   margin: 0 0 12px;
+}
+
+.empty p:last-child {
+  margin-bottom: 0;
 }
 
 /* Vertical List of Pipe Diagrams */

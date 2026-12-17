@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -443,4 +444,120 @@ func (r *Repository) RetryAllDLQ(ctx context.Context, filter ListFilter) (int64,
 		return 0, fmt.Errorf("commit retry dlq tx: %w", err)
 	}
 	return requeued, nil
+}
+
+const (
+	attemptPartitionPrefix = "delivery_attempts_"
+	attemptPartitionLayout = "2006_01_02"
+	partitionLockKey       = int64(4829104712) // fixed advisory lock key for partition DDL
+)
+
+// EnsureAttemptPartitions creates daily UTC range partitions for delivery_attempts
+// covering [startDay, startDay + daysAhead] inclusive.
+func (r *Repository) EnsureAttemptPartitions(ctx context.Context, startDay time.Time, daysAhead int) error {
+	base := startDay.UTC().Truncate(24 * time.Hour)
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin ensure partitions tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var locked bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, partitionLockKey).Scan(&locked); err != nil {
+		return fmt.Errorf("acquire partition lock: %w", err)
+	}
+	if !locked {
+		return nil
+	}
+
+	for d := 0; d <= daysAhead; d++ {
+		day := base.AddDate(0, 0, d)
+		nextDay := day.AddDate(0, 0, 1)
+		tableName := attemptPartitionPrefix + day.Format(attemptPartitionLayout)
+
+		ddl := fmt.Sprintf(
+			`CREATE TABLE IF NOT EXISTS %s PARTITION OF delivery_attempts FOR VALUES FROM ('%s') TO ('%s')`,
+			pgx.Identifier{tableName}.Sanitize(),
+			day.Format("2006-01-02 15:04:05+00"),
+			nextDay.Format("2006-01-02 15:04:05+00"),
+		)
+		if _, err := tx.Exec(ctx, ddl); err != nil {
+			return fmt.Errorf("create partition %s: %w", tableName, err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit ensure partitions tx: %w", err)
+	}
+	return nil
+}
+
+// DropExpiredAttemptPartitions drops daily delivery_attempts partitions whose upper bound
+// (day + 1 day) is at or before cutoff, returning the dropped partition names.
+func (r *Repository) DropExpiredAttemptPartitions(ctx context.Context, cutoff time.Time) ([]string, error) {
+	cutoffUTC := cutoff.UTC().Truncate(24 * time.Hour)
+
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("begin drop partitions tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var locked bool
+	if err := tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock($1)`, partitionLockKey).Scan(&locked); err != nil {
+		return nil, fmt.Errorf("acquire partition lock: %w", err)
+	}
+	if !locked {
+		return nil, nil
+	}
+
+	const listQuery = `
+		SELECT c.relname
+		FROM pg_inherits i
+		JOIN pg_class c ON c.oid = i.inhrelid
+		WHERE i.inhparent = 'delivery_attempts'::regclass
+	`
+	rows, err := tx.Query(ctx, listQuery)
+	if err != nil {
+		return nil, fmt.Errorf("list attempt partitions: %w", err)
+	}
+
+	var toDrop []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan partition name: %w", err)
+		}
+		if !strings.HasPrefix(name, attemptPartitionPrefix) {
+			continue
+		}
+		suffix := strings.TrimPrefix(name, attemptPartitionPrefix)
+		partDay, parseErr := time.ParseInLocation(attemptPartitionLayout, suffix, time.UTC)
+		if parseErr != nil {
+			continue
+		}
+		// Partition covers [partDay, partDay + 1 day); drop once its entire day is older than cutoff.
+		if !partDay.AddDate(0, 0, 1).After(cutoffUTC) {
+			toDrop = append(toDrop, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("iterate attempt partitions: %w", err)
+	}
+	rows.Close()
+
+	for _, name := range toDrop {
+		ddl := fmt.Sprintf(`DROP TABLE IF EXISTS %s`, pgx.Identifier{name}.Sanitize())
+		if _, err := tx.Exec(ctx, ddl); err != nil {
+			return nil, fmt.Errorf("drop partition %s: %w", name, err)
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("commit drop partitions tx: %w", err)
+	}
+	return toDrop, nil
 }

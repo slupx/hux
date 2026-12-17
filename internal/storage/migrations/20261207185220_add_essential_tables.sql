@@ -56,14 +56,15 @@ WHERE status ='pending';
 
 -- immutable storage
 CREATE TABLE delivery_attempts (
-  id uuid PRIMARY KEY DEFAULT uuidv7(),
+  id uuid NOT NULL DEFAULT uuidv7(),
   delivery_id uuid NOT NULL REFERENCES deliveries ON DELETE CASCADE,
   status_code int,
   response_body text,
   duration_ms int NOT NULL,
   error_message text,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (id, created_at)
+) PARTITION BY RANGE (created_at);
 
 CREATE INDEX idx_delivery_attempts_delivery_id ON delivery_attempts (delivery_id);
 -- +goose StatementEnd

@@ -7,18 +7,20 @@ import (
 )
 
 const (
-	defaultEnv             = "dev"
-	defaultAdminUser       = "admin"
-	defaultDeliveryWorkers = 50
+	defaultEnv                   = "dev"
+	defaultAdminUser             = "admin"
+	defaultDeliveryWorkers       = 50
+	defaultAttemptsRetentionDays = 14
 )
 
 type Config struct {
-	Env             string
-	DatabaseURL     string
-	Port            string
-	DeliveryWorkers int
-	AdminUser       string
-	AdminPassword   string
+	Env                   string
+	DatabaseURL           string
+	Port                  string
+	DeliveryWorkers       int
+	AttemptsRetentionDays int
+	AdminUser             string
+	AdminPassword         string
 }
 
 func Load() *Config {
@@ -39,13 +41,21 @@ func Load() *Config {
 		}
 	}
 
+	retentionDays := defaultAttemptsRetentionDays
+	if raw := os.Getenv("ATTEMPTS_RETENTION_DAYS"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			retentionDays = parsed
+		}
+	}
+
 	return &Config{
-		Env:             env,
-		DatabaseURL:     os.Getenv("DATABASE_URL"),
-		Port:            os.Getenv("PORT"),
-		DeliveryWorkers: workers,
-		AdminUser:       adminUser,
-		AdminPassword:   os.Getenv("HUX_ADMIN_PASSWORD"),
+		Env:                   env,
+		DatabaseURL:           os.Getenv("DATABASE_URL"),
+		Port:                  os.Getenv("PORT"),
+		DeliveryWorkers:       workers,
+		AttemptsRetentionDays: retentionDays,
+		AdminUser:             adminUser,
+		AdminPassword:         os.Getenv("HUX_ADMIN_PASSWORD"),
 	}
 }
 

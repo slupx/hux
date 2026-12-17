@@ -48,6 +48,17 @@ func main() {
 	appMetrics := metrics.New()
 
 	deliveryRepo := delivery.NewRepository(pool)
+
+	retentionMgr := delivery.NewRetentionManager(deliveryRepo, delivery.RetentionOptions{
+		RetentionDays: cfg.AttemptsRetentionDays,
+	})
+	if err := retentionMgr.RunOnce(ctx); err != nil {
+		slog.Error("failed initial delivery_attempts partition setup", "err", err)
+		os.Exit(1)
+	}
+	retentionMgr.Start(ctx)
+	defer retentionMgr.Wait()
+
 	deliveryListener := delivery.NewPostgresListener(pool, delivery.NotifyChannel)
 	deliveryListener.Start(ctx)
 	defer deliveryListener.Wait()

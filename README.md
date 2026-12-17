@@ -13,6 +13,7 @@ Self-hosted webhook broker shipped as a single Go binary with an embedded React 
 - **PostgreSQL-native queue:** Uses `FOR UPDATE SKIP LOCKED` with `LISTEN/NOTIFY` and a periodic fallback repoll — zero external broker dependencies, with horizontal scaling and graceful shutdown out of the box.
 - **Fan-out routing:** Ingest once into a Pipe and reliably fan out deliveries to multiple independent Targets.
 - **Retries & Dead Letter Queue:** Exponential backoff on failed deliveries, automatic DLQ promotion after max attempts, and single or filtered bulk replay.
+- **Time-partitioned attempt logs:** `delivery_attempts` uses daily PostgreSQL range partitions with a background retention manager that pre-creates upcoming partitions and drops expired days in O(1) (`ATTEMPTS_RETENTION_DAYS`, default `14`).
 - **Byte-for-byte payload preservation & HMAC signing:** Stores raw webhook bodies (`bytea`) and headers (`jsonb`) unmodified, and optionally signs outbound deliveries with timestamped `HMAC-SHA256` (`X-Hux-Signature`, `X-Hux-Timestamp`) per target.
 - **CLI live tunnel & replay (`hux`):** Stream live webhooks from any pipe over WebSocket (`hux listen`) or replay stored events (`hux replay`) directly to `localhost`.
 - **Embedded UI & Admin Auth:** Single-binary React dashboard (`//go:embed`) protected by `HttpOnly` session cookies and CSRF tokens to manage routing and inspect delivery history.
@@ -43,6 +44,7 @@ Minimal `.env` for running `docker-compose.yml` on a VPS:
 ```env
 PORT=8080
 DELIVERY_WORKERS=50
+ATTEMPTS_RETENTION_DAYS=14
 GOMEMLIMIT=256MiB
 
 HUX_ADMIN_USER=admin
@@ -140,8 +142,9 @@ All variables from [.env.example](.env.example):
 | -------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `APP_ENV`            | `dev`          | `dev` uses human-readable text logs and non-secure cookies for `http://localhost`; `prod` / `production` switches to JSON logs and `Secure` cookies (hardcoded to `prod` in `docker-compose.yml` and `Dockerfile`). |
 | `PORT`               | `8080`         | Port `hux` listens on (and host port mapped in `docker-compose.yml`).                                                                                                                                               |
-| `DELIVERY_WORKERS`   | `50`           | Number of concurrent outbound webhook delivery worker goroutines.                                                                                                                                                   |
-| `GOMEMLIMIT`         | `256MiB`       | Soft memory limit for the Go garbage collector.                                                                                                                                                                     |
+| `DELIVERY_WORKERS`        | `50`           | Number of concurrent outbound webhook delivery worker goroutines.                                                                                                                                                   |
+| `ATTEMPTS_RETENTION_DAYS` | `14`           | Number of days to retain daily `delivery_attempts` partitions before automatic cleanup.                                                                                                                             |
+| `GOMEMLIMIT`              | `256MiB`       | Soft memory limit for the Go garbage collector.                                                                                                                                                                     |
 | `HUX_ADMIN_USER`     | `admin`        | Admin username for the web UI and `/api/v1/*` API.                                                                                                                                                                  |
 | `HUX_ADMIN_PASSWORD` | — _(required)_ | Admin password. Server refuses to start if unset.                                                                                                                                                                   |
 
